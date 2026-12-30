@@ -1,0 +1,46 @@
+// The only way usage enters PaceDex: a small, strictly allowlisted push from a
+// collector on the owner's computer. No provider credential ever reaches here.
+export const SOURCES = Object.freeze({ "claude-statusline": "claude", "codex-app-server": "codex", "antigravity-cli": "antigravity" });
+export const PROVIDER_IDS = Object.freeze(Object.values(SOURCES));
+export const MAX_BODY = 4096;
+const MAX_AGE_MS = 864e5, SKEW_MS = 60000;
+const WINDOWS = { five_hour: "session", weekly: "weekly" };
+const GROUP = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+
+const exact = (o, keys) => o !== null && typeof o === "object" && !Array.isArray(o)
+  && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+const isoMs = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) ? Date.parse(v) : NaN;
+
+// Returns { provider, record } or { error }. Unknown extra fields are refused
+// rather than dropped, so a collector that leaks something finds out at once.
+export function parsePush(body, now = Date.now()) {
+  if (!exact(body, ["v", "source", "observedAt", "windows"]) || body.v !== 1) return { error: "Invalid payload" };
+  if (!Object.hasOwn(SOURCES, body.source)) return { error: "Unknown source" };
+  const observed = isoMs(body.observedAt);
+  if (!Number.isFinite(observed) || observed > now + SKEW_MS || now - observed > MAX_AGE_MS) return { error: "Invalid observation time" };
+  if (!Array.isArray(body.windows) || !body.windows.length || body.windows.length > 16) return { error: "Invalid windows" };
+  const groups = new Map();
+  for (const w of body.windows) {
+    if (!exact(w, ["group", "window", "usedPercent", "resetsAt"]) || typeof w.group !== "string" || !GROUP.test(w.group) || !Object.hasOwn(WINDOWS, w.window)) return { error: "Invalid window" };
+    if (w.usedPercent !== null && !(typeof w.usedPercent === "number" && w.usedPercent >= 0 && w.usedPercent <= 100)) return { error: "Invalid percentage" };
+    if (w.resetsAt !== null && !Number.isFinite(isoMs(w.resetsAt))) return { error: "Invalid reset time" };
+    const group = groups.get(w.group) || { id: w.group };
+    const slot = WINDOWS[w.window];
+    if (group[slot]) return { error: "Duplicate window" };
+    group[slot] = { used_percent: w.usedPercent, resets_at: w.resetsAt };
+    groups.set(w.group, group);
+  }
+  return { provider: SOURCES[body.source], record: { source: body.source, fetched_at: observed, groups: [...groups.values()] } };
+}
+
+// One ring shows one model group, never a blend of several: the provider's own
+// id when it has such a group, otherwise the group with the most weekly (then
+// 5-hour) usage that hasn't reset.
+export function present(provider, record, now = Date.now()) {
+  if (!record?.source || !Array.isArray(record.groups)) return { linked: false };
+  const live = (w) => w && typeof w.used_percent === "number" && !(Date.parse(w.resets_at) <= now) ? w.used_percent : -1;
+  const shown = record.groups.find((g) => g.id === provider)
+    || [...record.groups].sort((a, b) => live(b.weekly) - live(a.weekly) || live(b.session) - live(a.session))[0];
+  return { linked: true, source: record.source, fetched_at: record.fetched_at, error: null,
+    group: shown?.id ?? null, weekly: shown?.weekly ?? null, session: shown?.session ?? null, groups: record.groups };
+}

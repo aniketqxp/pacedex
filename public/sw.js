@@ -1,6 +1,6 @@
 // App-shell cache only; usage data is cached by the page itself.
-const CACHE = "pacedex-shell-v1";
-const SHELL = ["/", "/manifest.webmanifest", "/logo.svg", "/icon-180.png", "/icon-192.png", "/fonts/geist.woff2"];
+const CACHE = "pacedex-shell-v4";
+const SHELL = ["/", "/providers.js", "/history-view.js", "/manifest.webmanifest", "/logo.svg", "/icon-180.png", "/icon-192.png", "/fonts/geist.woff2"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -32,10 +32,10 @@ self.addEventListener("fetch", (e) => {
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch {}
-  e.waitUntil(self.registration.showNotification(d.title || "Usage", {
+  e.waitUntil(self.registration.showNotification(d.title || "Pacedex", {
     body: d.body || "",
     icon: d.icon || "/icon-192.png",
-    tag: d.tag || "usage",
+    tag: d.tag || "pacedex",
     data: { url: d.url || "/" },
   }));
 });

@@ -1,11 +1,11 @@
 // Pacedex: a medium home-screen widget for Scriptable showing weekly
-// Claude Code and Codex usage from your own Pacedex Worker.
+// Claude Code, Codex and Antigravity quota from your own Pacedex Worker.
 // Name this script "Pacedex", then connect it from the app:
 // Settings → Widget → Connect widget. That hands over the Worker's address and
 // a read-only key, both kept in Scriptable's Keychain, never in this file.
 
 const KEY_NAME = "pacedex-key", BASE_NAME = "pacedex-base";
-const q = args.queryParameters;
+const q = args.queryParameters || {};
 if (q.key && /^https:\/\/[^/]+$/.test(q.base || "")) {
   Keychain.set(KEY_NAME, q.key);
   Keychain.set(BASE_NAME, q.base);
@@ -20,13 +20,15 @@ const WARN = new Color("#FF9F0A");
 // arc; line is the outline of time to come, UNUSED (shared) the time gone
 // without use, and dim the empty ring when the week's position is unknown.
 const PROVIDERS = [
-  { id: "claude", name: "Claude Code", staleMin: 60,
+  { id: "claude", name: "Claude Code", supported: true, staleMin: 60,
     stops: ["#A8482C", "#D97757", "#F2A27F"], dim: "#3A221A", line: "#8A4A34" },
-  { id: "codex", name: "Codex", staleMin: 120,
+  { id: "codex", name: "Codex", supported: true, staleMin: 120,
     stops: ["#3941FF", "#7A9DFF", "#B1A7FF"], dim: "#232B4A", line: "#5466B0" },
+  { id: "antigravity", name: "Antigravity", supported: true, staleMin: 60,
+    stops: ["#0F766E", "#2BB3A3", "#8CE0D0"], dim: "#14302D", line: "#2C6F66" },
 ];
 const WEEK = 7 * 864e5;
-const PAD = 18, GAP = 16, HEAD = 18; // widget side padding, gap between meters, header height
+const PAD = 18, HEAD = 18; // widget side padding, gap between meters, header height
 // The medium widget's size in points, by screen width. The ring takes the
 // height left after the header and three equal gaps, as far as a column allows.
 const SIZE = (() => {
@@ -34,14 +36,32 @@ const SIZE = (() => {
   return s >= 428 ? [364, 170] : s >= 414 ? [360, 169] : s >= 390 ? [338, 158] : s >= 375 ? [329, 155] : [292, 141];
 })();
 const UNUSED = "#3A3A3C";
-const RING = Math.floor(Math.min((SIZE[0] - 2 * PAD - GAP) / 2, SIZE[1] - HEAD - 3 * 8));
-const LINE = Math.round(RING * 0.095);
+let GAP = 16, RING = 0, LINE = 0;
+function fit(cols) {
+  GAP = cols > 2 ? 10 : 16;
+  RING = Math.floor(Math.min((SIZE[0] - 2 * PAD - (cols - 1) * GAP) / cols, SIZE[1] - HEAD - 3 * 8));
+  LINE = Math.round(RING * 0.095);
+}
+function selectedProviders() {
+  const ids = String(args.widgetParameter || "").split(",").map((id) => id.trim().toLowerCase());
+  const selected = PROVIDERS.filter((p) => ids.includes(p.id));
+  return selected.length ? selected : PROVIDERS;
+}
 // Narrow and wide characters, in ems; everything else is taken as ~0.62.
 const EM = { " ": 0.28, i: 0.27, l: 0.27, r: 0.4, t: 0.38, f: 0.36, m: 0.92, w: 0.82, "-": 0.4 };
 
 const fm = FileManager.local();
 const cached = (name) => fm.joinPath(fm.cacheDirectory(), `pacedex-${name}`);
 
+// Bind the snapshot to the current host and key in Keychain, never in cache.
+const identityName = "pacedex-snapshot-identity";
+const identity = JSON.stringify([BASE, key]);
+if ((q.key && /^https:\/\/[^/]+$/.test(q.base || "")) || stored(identityName) !== identity) {
+  const path = cached("snapshot.json");
+  if (fm.fileExists(path)) fm.remove(path);
+  Keychain.set(identityName, identity);
+}
+let unauthorized = false;
 const widget = await build();
 if (config.runsInApp) await widget.presentMedium();
 Script.setWidget(widget);
@@ -57,34 +77,53 @@ async function build() {
   if (BASE) w.url = BASE;
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   // No top or bottom padding: each meter's spacers share the height equally.
-  w.setPadding(0, PAD, 0, PAD);
+  w.setPadding(0, 0, 0, 0);
+  const root = w.addStack();
+  root.size = new Size(SIZE[0], SIZE[1]);
+  if (bg) root.backgroundImage = bg;
+  root.setPadding(0, PAD, 0, PAD);
 
   const snap = key && BASE ? await loadSnapshot() : null;
   if (!snap) {
-    centered(w, key && BASE ? "Can't reach Pacedex" : "Connect in Pacedex's settings", MUTED, Font.mediumSystemFont(13));
+    root.layoutVertically();
+    centered(root, unauthorized ? "Reconnect in Pacedex's settings" : key && BASE ? "Can't reach Pacedex" : "Connect in Pacedex's settings", MUTED, Font.mediumSystemFont(13));
     return w;
   }
 
   // Both readings share one size, set by the wider of the two, so "2d 1h"
   // never looks bigger than "4d 21h" beside it.
-  const states = PROVIDERS.map((prov) => status(prov, snap[prov.id] || {}));
+  const shown = selectedProviders();
+  fit(shown.length);
+  const states = shown.map((prov) => status(prov, snap[prov.id] || {}));
   const size = valueSize(states.map((s) => s.value));
 
-  const row = w.addStack();
-  row.spacing = GAP;
-  for (const [i, prov] of PROVIDERS.entries()) await meter(row, prov, snap[prov.id] || {}, states[i], size);
+  const row = root.addStack();
+  const compact = shown.length > 2;
+  if (!compact) row.spacing = GAP;
+  if (shown.length === 1) row.addSpacer();
+  for (const [i, prov] of shown.entries()) {
+    if (compact && i) row.addSpacer();
+    await meter(row, prov, snap[prov.id] || {}, states[i], size, compact);
+  }
+  if (shown.length === 1) row.addSpacer();
   return w;
 }
 
 // What shows inside the ring in place of the reading: nothing, unless
 // something is wrong. Values stay short so the shared size stays large.
 function status(prov, p) {
-  const age = p.fetched_at ? Date.now() - p.fetched_at : null;
+  const age = Number.isFinite(p.fetched_at) ? Date.now() - p.fetched_at : null;
+  const reset = p.weekly?.resets_at ? new Date(p.weekly.resets_at).getTime() : null;
+  const used = p.weekly?.used_percent;
   const [label, value, color] =
-    !p.linked ? ["Not", "linked", MUTED]
-    : p.needs_relink ? ["Sign-in", "Expired", WARN]
-    : age == null ? ["Waiting for", "data", WARN]
+    !prov.supported || p.availability === "unavailable" ? ["Not", "available", MUTED]
+    : !p.linked ? ["Not", "linked", MUTED]
+    : p.needs_relink ? ["Sign-in", "expired", WARN]
+    : p.error ? ["Update", "error", WARN]
+    : age == null || age < -60000 ? ["Waiting for", "data", WARN]
     : age > prov.staleMin * 60 * 1000 ? ["Updated", `${short(age).split(" ")[0]} ago`, WARN]
+    : Number.isFinite(reset) && reset <= Date.now() ? ["Reset", "pending", WARN]
+    : typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100 ? ["Usage", "unknown", MUTED]
     : [null, null, null];
   return { label, value, color };
 }
@@ -103,70 +142,133 @@ function valueSize(values) {
 // Its fetched_at still tells the truth about its age.
 async function loadSnapshot() {
   const path = cached("snapshot.json");
+  let req;
   try {
-    const req = new Request(`${BASE}/api/usage`);
+    req = new Request(`${BASE}/api/usage`);
     req.headers = { Authorization: `Bearer ${key}` };
     req.timeoutInterval = 15;
     const snap = await req.loadJSON();
-    if (req.response.statusCode === 200) {
+    if (req.response.statusCode === 401 || req.response.statusCode === 403) {
+      unauthorized = true;
+      if (fm.fileExists(path)) fm.remove(path);
+      return null;
+    }
+    if (req.response.statusCode === 200 && snap && typeof snap === "object" && !Array.isArray(snap)) {
       fm.writeString(path, JSON.stringify(snap));
       return snap;
     }
-  } catch {}
-  return fm.fileExists(path) ? JSON.parse(fm.readString(path)) : null;
+  } catch (e) {
+    // Scriptable may throw for HTTP errors before loadJSON returns.
+    if (typeof req !== "undefined" && (req.response?.statusCode === 401 || req.response?.statusCode === 403)) {
+      unauthorized = true;
+      if (fm.fileExists(path)) fm.remove(path);
+      return null;
+    }
+  }
+  try {
+    const snap = fm.fileExists(path) ? JSON.parse(fm.readString(path)) : null;
+    return snap && typeof snap === "object" && !Array.isArray(snap) ? snap : null;
+  } catch { return null; }
+}
+
+// A declaration, not a const: the widget builds before execution reaches here.
+function groupLabel(id) {
+  const text = String(id).replace(/-models?$/, "").replace(/-and-/g, " + ").replace(/-/g, " ");
+  return text.length > 16 ? `${text.slice(0, 15)}…` : text;
 }
 
 // Logo and name on top, the ring below, both centred; inside the ring the
 // reading, or what's wrong if anything is.
-async function meter(row, prov, p, state, size) {
+async function meter(row, prov, p, state, size, compact) {
   // Three flexible spacers split the spare height evenly, so the gaps above
   // the header, between header and ring, and below the ring all match.
   const col = row.addStack();
   col.layoutVertically();
   col.addSpacer();
 
+  const age = Number.isFinite(p.fetched_at) ? Date.now() - p.fetched_at : null;
+  const current = prov.supported && p.availability !== "unavailable" && p.linked && !p.needs_relink && !p.error && age != null && age >= -60000 && age <= prov.staleMin * 60000;
+  // With several model groups, say which one this ring is.
+  const group = current && p.groups?.length > 1 && p.group ? groupLabel(p.group) : null;
+
+  // Compact headers are all taller, so a two-line one keeps the rings level.
   const head = col.addStack();
+  if (compact) head.size = new Size(RING, HEAD + 8);
   head.centerAlignContent();
   head.addSpacer();
-  const mark = await asset(prov.id, "v1");
-  if (mark) {
-    head.addImage(mark).imageSize = new Size(HEAD, HEAD);
-    head.addSpacer(6);
+  // Antigravity has no bundled mark; its name is shown instead.
+  const mark = prov.supported && prov.id !== "antigravity" ? await asset(prov.id, "v1") : null;
+  if (mark) head.addImage(mark).imageSize = new Size(HEAD, HEAD);
+  if (compact && group) {
+    const names = head.addStack();
+    names.layoutVertically();
+    for (const [text, font] of [[prov.name, Font.semiboldSystemFont(12)], [group, Font.mediumSystemFont(9)]]) {
+      const textRow = names.addStack();
+      textRow.addSpacer();
+      addText(textRow, text, MUTED, font).centerAlignText();
+      textRow.addSpacer();
+    }
+  } else if (!compact || !mark) {
+    if (mark) head.addSpacer(6);
+    addText(head, group ? `${prov.name} · ${group}` : prov.name, MUTED, Font.semiboldSystemFont(13));
   }
-  addText(head, prov.name, MUTED, Font.semiboldSystemFont(13));
   head.addSpacer();
 
   col.addSpacer();
 
-  const line = col.addStack();
-  line.addSpacer();
+  const line = compact ? col : col.addStack();
+  if (!compact) line.addSpacer();
   const w = p.weekly;
-  const used = p.linked && w ? Math.floor(w.used_percent) : null;
+  const used = !state.label && typeof w?.used_percent === "number" && Number.isFinite(w.used_percent) ? Math.max(0, Math.min(100, Math.floor(w.used_percent))) : null;
   const ring = line.addStack();
   ring.size = new Size(RING, RING);
-  const resetAt = p.linked && w?.resets_at ? new Date(w.resets_at) : null;
+  const resetMs = w?.resets_at ? new Date(w.resets_at).getTime() : NaN;
+  const resetAt = !state.label && Number.isFinite(resetMs) && resetMs - Date.now() <= WEEK + 36e5 ? new Date(resetMs) : null;
   ring.backgroundImage = ringImage(prov, used, resetAt);
   ring.centerAlignContent();
-  line.addSpacer();
+  if (!compact) line.addSpacer();
 
+  ring.layoutVertically();
+  ring.addSpacer();
   if (state.label) {
-    ring.layoutVertically();
-    ring.addSpacer();
     for (const [text, color, font] of [[state.label, MUTED, Font.mediumSystemFont(11)], [state.value, state.color, Font.semiboldSystemFont(size)]]) {
-      const t = addText(ring, text, color, font);
-      t.centerAlignText();
+      const textRow = ring.addStack();
+      textRow.addSpacer();
+      addText(textRow, text, color, font).centerAlignText();
+      textRow.addSpacer();
     }
-    ring.addSpacer();
   } else if (used != null) {
-    const num = ring.addStack();
+    const numberRow = ring.addStack();
+    numberRow.addSpacer();
+    const num = numberRow.addStack();
     num.bottomAlignContent();
     num.spacing = 1;
     addText(num, String(used), TEXT, Font.semiboldSystemFont(Math.round(RING * 0.28)));
     const pct = num.addStack();
     pct.setPadding(0, 0, Math.round(RING * 0.045), 0);
     addText(pct, "%", MUTED, Font.mediumSystemFont(Math.round(RING * 0.11)));
+    numberRow.addSpacer();
   }
+  const session = current ? sessionText(p.session, compact) : null;
+  if (session) {
+    const sessionRow = ring.addStack();
+    sessionRow.addSpacer();
+    addText(sessionRow, session, MUTED, Font.mediumSystemFont(10)).centerAlignText();
+    sessionRow.addSpacer();
+  }
+  ring.addSpacer();
   col.addSpacer();
+}
+
+// The session is independent of the weekly ring; never show an expired value.
+function sessionText(session, compact) {
+  if (!session || typeof session !== "object") return null;
+  const reset = session.resets_at ? new Date(session.resets_at).getTime() : NaN;
+  if (Number.isFinite(reset) && reset <= Date.now()) return "5h reset pending";
+  const used = session.used_percent;
+  if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100) return "5h unknown";
+  const remaining = !compact && Number.isFinite(reset) && reset - Date.now() <= 6 * 36e5 ? ` \u00b7 ${short(reset - Date.now())}` : "";
+  return `5h ${Math.floor(used)}%${remaining}`;
 }
 
 // The week, as in the app: seven days from this service's own reset, starting

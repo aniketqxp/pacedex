@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacedex · Your week, at your pace</title>
+<meta name="description" content="Claude Code, Codex and Antigravity weekly quota as rings on your iPhone, from a Cloudflare Worker you own.">
+<link rel="icon" href="assets/logo.svg">
+<style>
+  @font-face { font-family: Geist; src: url("assets/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #000; color: #F5F5F7; font: 16px/1.55 Geist, -apple-system, system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 0 20px 64px; }
+  a { color: #F5F5F7; text-underline-offset: 3px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 28px 0; font-weight: 600; font-size: 20px; }
+  header img { width: 36px; height: 36px; }
+  h1 { font-size: clamp(40px, 8vw, 68px); line-height: 1.02; letter-spacing: -0.045em; margin: 24px 0 16px; }
+  h2 { font-size: 28px; letter-spacing: -0.02em; margin: 72px 0 12px; line-height: 1.15; }
+  p, li, figcaption { color: #8A8A90; }
+  p { max-width: 62ch; }
+  strong { color: #F5F5F7; font-weight: 600; }
+  .status { border-left: 3px solid #FF9F0A; padding: 2px 0 2px 14px; margin: 24px 0; }
+  figure { margin: 24px 0 0; }
+  figure img { display: block; width: 100%; height: auto; border-radius: 22px; border: 1px solid rgba(255,255,255,.12); }
+  figcaption { font-size: 13px; margin-top: 10px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  pre { background: rgba(255,255,255,.07); border-radius: 14px; padding: 16px; overflow-x: auto; font-size: 14px; }
+  footer { margin-top: 72px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 20px; font-size: 13px; }
+  .phone { display: none; }
+  @media (max-width: 640px) { .pair { grid-template-columns: 1fr; } .wide { display: none; } .phone { display: block; } .phone img { max-width: 320px; margin: auto; } }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="assets/logo.svg" alt="">Pacedex</header>
+  <h1>Your week,<br>at your pace.</h1>
+  <p>Pacedex shows how much of your weekly <strong>Claude Code</strong>, <strong>Codex</strong> and <strong>Antigravity</strong> quota you've used next to how far through the week you are. It's a web app, a Scriptable widget and optional notifications, served by a Cloudflare Worker you own.</p>
+  <p class="status"><strong>Demo pictures.</strong> Every number, chart and model group shown here is invented sample data.</p>
+
+  <figure class="wide"><img src="assets/app-desktop.png" width="2200" height="1520" alt="Sample app: rings for Claude Code at 62%, Codex at 34% and Antigravity at 47%"><figcaption>Sample data in the actual app.</figcaption></figure>
+  <figure class="phone"><img src="assets/app-mobile.png" alt="Sample app on a phone: three rings stacked"><figcaption>Sample data in the actual app, phone width.</figcaption></figure>
+  <p>Colour is usage. The white marker is now. Fill past the marker means you're ahead of an even pace. A missing reading is shown as unknown, never as zero.</p>
+
+  <h2>On the Home Screen</h2>
+  <figure><img src="assets/widget.png" width="780" height="880" style="max-width:420px" alt="Sample widget with three compact rings"><figcaption>The real widget script drawn by a browser test harness. This is not an iPhone screenshot, and native iOS rendering is unverified.</figcaption></figure>
+
+  <h2>History, only if you choose</h2>
+  <p>Collection is off until you turn it on. Antigravity has a separate switch, and each of its model groups keeps its own series. You choose retention, and can export or delete.</p>
+  <div class="pair">
+    <figure><img src="assets/history-consent.png" alt="History settings with a separate Include Antigravity switch"><figcaption>Sample settings, both switched on.</figcaption></figure>
+    <figure><img src="assets/history-group.png" alt="Daily change chart for one invented Antigravity model group"><figcaption>Sample history for one invented model group.</figcaption></figure>
+  </div>
+
+  <h2>Self-host it</h2>
+  <p>Open source under the MIT licence. You need Node.js 20 or later, a Cloudflare account, and at least one of the three command-line tools signed in on your computer.</p>
+  <ol>
+    <li>Clone the source, then install and set up your own Worker.
+      <pre>git clone https://github.com/aniketqxp/pacedex.git
+cd pacedex
+npm install
+npm run setup</pre></li>
+    <li>Open the printed link on your iPhone and add it to your Home Screen. Treat that link like a password.</li>
+    <li>Run the collectors for the tools you use. Provider sign-ins stay in their own clients.
+      <pre>node collectors/codex.mjs
+node collectors/antigravity.mjs --dry-run
+node collectors/antigravity.mjs</pre>
+      Claude Code uses its status line. Add this to your Claude Code settings; it replaces any existing status line.
+      <pre>{ "statusLine": { "type": "command",
+  "command": "node /path/to/pacedex/collectors/claude-statusline.mjs" } }</pre></li>
+    <li>Optional: copy the widget script into Scriptable, and turn on notifications in the app's settings.</li>
+  </ol>
+
+  <h2>Limits</h2>
+  <ul>
+    <li>No reading from a signed-in account has been verified end to end. Collectors have been tested with invented data.</li>
+    <li>The Antigravity mapping follows CLI version 1.6.6. Other versions may differ.</li>
+    <li>Notifications need iOS 16.4 or later. Delivery to a real iPhone and the native widget are unverified.</li>
+    <li>Readings are only as fresh as the last push from your computer.</li>
+  </ul>
+
+  <footer>
+    <p><a href="https://github.com/aniketqxp/pacedex">Source on GitHub</a></p>
+    <p>Unofficial. Not affiliated with or endorsed by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT of OpenAI; Antigravity of Google. Claude and Codex mark drawings by <a href="https://github.com/lobehub/lobe-icons">LobeHub Icons</a> (MIT). Geist typeface under the <a href="assets/geist-OFL.txt">SIL Open Font License</a>.</p>
+  </footer>
+</main>
+</body>
+</html>

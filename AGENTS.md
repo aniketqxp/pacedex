@@ -1,0 +1,1 @@
+Read `BRAND.md` before changing the app's design, UI or wording. Preserve provider-state honesty and the synthetic-only local verification workflow (`npm run dev` and invented readings; see the README's Development section).

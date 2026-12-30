@@ -3,3 +3,6 @@ node_modules/
 .secrets.local
 .claude/
 .dev.vars
+test-results/
+playwright-report/
+.local-preview/

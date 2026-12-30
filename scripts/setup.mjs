@@ -3,7 +3,6 @@
 // so a re-run redeploys without signing your phone or widget out.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline/promises";
 import QRCode from "qrcode";
 
 const FILE = ".secrets.local";
@@ -32,8 +31,7 @@ const random = (n) => crypto.getRandomValues(new Uint8Array(n));
 const keys = {
   APP_KEY: saved.APP_KEY || b64url(random(24)),
   WIDGET_KEY: saved.WIDGET_KEY || b64url(random(24)),
-  RELAY_KEY: saved.RELAY_KEY || b64url(random(24)),
-  ENC_KEY: saved.ENC_KEY || Buffer.from(random(32)).toString("base64"),
+  INGEST_KEY: saved.INGEST_KEY || b64url(random(24)),
   VAPID_PRIVATE_JWK: saved.VAPID_PRIVATE_JWK || (await vapidKey()),
 };
 
@@ -70,44 +68,9 @@ save({ WORKER_URL: url });
 // ---- 4. Secrets on the Worker ----
 // Through stdin, so no key ever appears in a command line or shell history.
 say("\nSaving keys on the Worker…");
-const github = repoName();
-const secrets = { ...keys, VAPID_SUBJECT: url, ...(github && { GH_REPO: github }) };
+const secrets = { ...keys, VAPID_SUBJECT: url };
 const bulk = wrangler(["secret", "bulk"], { input: JSON.stringify(secrets) });
 if (bulk.status !== 0) fail(`Couldn't save the secrets:\n${bulk.stderr || bulk.stdout}`);
-
-// ---- 5. The Codex relay's two secrets on GitHub ----
-function repoName() {
-  if (run("gh", ["--version"]).status !== 0) return null;
-  const r = run("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
-  return r.status === 0 ? r.stdout.trim() : null;
-}
-let relayDone = false;
-if (github) {
-  say(`Saving the relay's secrets on ${github}…`);
-  relayDone = [["WORKER_URL", url], ["RELAY_KEY", keys.RELAY_KEY]]
-    .every(([name, value]) => run("gh", ["secret", "set", name, "--repo", github], { input: value }).status === 0);
-}
-
-// ---- 6. Optional: let the Worker start the relay itself ----
-// With a token, Codex's first reading arrives a minute after you sign in, not
-// at the next half-hour run, and late scheduled runs get covered. Wrangler asks
-// for the value itself and hides it as you paste.
-const hasToken = () => /"GH_TOKEN"/.test(wrangler(["secret", "list"]).stdout || "");
-if (github && process.stdin.isTTY && !hasToken()) {
-  say("\nOptional: a GitHub token lets the Worker start the Codex relay itself, so");
-  say("Codex's first reading arrives within a minute and late runs are covered.");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const yes = /^y/i.test(await rl.question("Set one up now? (y/N) "));
-  rl.close();
-  if (yes) {
-    say("\nIn your browser, create a fine-grained token:");
-    say("  https://github.com/settings/personal-access-tokens/new");
-    say(`  Repository access: Only select repositories → ${github}`);
-    say("  Permissions: Actions → Read and write");
-    say("Then paste it below.");
-    if (wrangler(["secret", "put", "GH_TOKEN"], { stdio: "inherit" }).status !== 0) say("Skipped; you can add it later with `npx wrangler secret put GH_TOKEN`.");
-  }
-}
 
 // ---- Done ----
 const link = `${url}/#key=${keys.APP_KEY}`;
@@ -117,10 +80,6 @@ say("then tap Share → Add to Home Screen:\n");
 say(await QRCode.toString(link, { type: "terminal", small: true }));
 say(`Or open the link directly:\n\n  ${link}\n`);
 say("The link signs the app in; treat it like a password.");
-if (!relayDone) {
-  say("\nOne step left for Codex: in your GitHub copy of this repo, open");
-  say("Settings → Secrets and variables → Actions, and add two repository secrets:");
-  say(`  WORKER_URL  ${url}`);
-  say("  RELAY_KEY   the RELAY_KEY line in .secrets.local");
-  say("(Or install the GitHub CLI, run `gh auth login`, and run setup again.)");
-}
+if (saved.ENC_KEY || saved.RELAY_KEY) say("\nThis install had provider sign-ins. Nothing was deleted; see docs/MIGRATION.md.");
+say("\nTo report usage from this computer, set up the collectors: see collectors/README.md.");
+say("Setup changes no Claude, Codex or Antigravity configuration.");

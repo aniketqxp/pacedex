@@ -1,6 +1,6 @@
 # Security
 
-Each copy of Pacedex runs on its owner's own Cloudflare and GitHub accounts. There's no shared server, so a problem in one copy can't reach another. The code itself can still have bugs, though, and those affect everyone who runs it.
+Each copy of Pacedex runs on its owner's own Cloudflare account. There's no shared server, so a problem in one copy can't reach another. The code itself can still have bugs, though, and those affect everyone who runs it.
 
 ## The keys
 
@@ -8,25 +8,24 @@ Each copy of Pacedex runs on its owner's own Cloudflare and GitHub accounts. The
 
 | Key | Held by | What it can do |
 | --- | --- | --- |
-| `APP_KEY` | the Home Screen app | read usage, connect and disconnect services, manage notifications |
+| `APP_KEY` | the Home Screen app | read usage, clear readings, manage notifications and history |
 | `WIDGET_KEY` | the Scriptable widget, in the iOS Keychain | `GET /api/usage` only |
-| `RELAY_KEY` | your repo's Actions secrets | the relay's two routes only |
-| `ENC_KEY` | the Worker only | encrypts the stored sign-in tokens (AES-GCM) |
-| `VAPID_PRIVATE_JWK` | the Worker only | signs Web Push messages to your phone |
-| `GH_TOKEN` (optional) | the Worker only | starts the Codex relay in your one repo; create it with only **Actions: read and write** |
+| `INGEST_KEY` | your computer's collectors | `POST /api/ingest` only |
+| `HISTORY_KEY` (optional) | whatever you give it to | read and export history only |
+| `VAPID_PRIVATE_JWK` | the Worker (and `.secrets.local`) | signs Web Push messages to your phone |
+
+No provider credential is sent to or stored by Pacedex. Someone holding the ingest key could submit false readings, but could not read anything.
 
 Requests without a valid key get a 401. Keys are compared in constant time.
 
 ## If a key leaks
 
-Delete `.secrets.local` and run `npm run setup` again. That makes all-new keys, saves them on the Worker and in GitHub, and prints a new sign-in link for your phone. Every old key stops working at once. After that:
+Delete `.secrets.local` and run `npm run setup` again. That makes all-new keys, saves them on the Worker, and prints a new sign-in link for your phone. The old keys stop working. After that:
 
 - Open the new link and add the app to your Home Screen again.
 - Reconnect the widget from settings.
 - Turn notifications on again.
-- Sign in to Claude and Codex again, since the new `ENC_KEY` can't read the old tokens.
-
-If you think a sign-in token itself leaked, also revoke the app's access from your Claude or ChatGPT account settings.
+- Give collectors on other computers the new ingest key.
 
 ## Reporting a problem
 

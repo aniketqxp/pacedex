@@ -130,7 +130,7 @@
     transform: translateY(calc(100% + env(safe-area-inset-bottom) + 60px));
     transition: transform .42s cubic-bezier(.32,.72,0,1), visibility 0s .42s; }
   .sheet-open .scrim { opacity: 1; pointer-events: auto; }
-  .sheet-open .sheet { transform: none; visibility: visible; transition: transform .42s cubic-bezier(.32,.72,0,1); }
+  .sheet-open .sheet.active { transform: none; visibility: visible; transition: transform .42s cubic-bezier(.32,.72,0,1); }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 14px; }
   .sheet-head h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.03em; margin: 0; }
   .sheet-head .tool { width: 36px; height: 36px; background: rgba(255,255,255,.10); border: 0; }
@@ -155,14 +155,51 @@
   @media (prefers-reduced-motion: reduce) {
     .ring .fill, .sheet, .scrim, .switch input, .switch input::before { transition: none; }
   }
+  /* Registry-driven layouts retain the original ring geometry and brand. */
+  main { max-width: 1040px; }
+  header nav { display: flex; gap: 8px; align-items: center; }
+  #historyBtn { width: auto; border: 1px solid var(--line); background: var(--fill); border-radius: 14px; padding: 0 14px; font: inherit; font-size: 14px; }
+  .intro { color: var(--muted); margin: 10px 2px 0; font-size: 14px; }
+  #meters.open { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-content: center; align-items: start; column-gap: 38px; row-gap: 46px; padding: 48px 0; }
+  .meter h2 { font-size: 16px; font-weight: 550; margin: 0; }
+  .meter .caption { margin: -5px 0 0; color: var(--muted); font-size: 13px; text-align: center; max-width: 240px; }
+  .ring-state { font-size: 16px; color: var(--muted); font-weight: 550; }
+  .weekly-meta { margin: 0; font-size: 13px; color: var(--muted); text-align: center; }
+  .unavailable-icon { color: var(--muted); font-size: 30px; font-weight: 500; }
+  .reading-status { min-height: 19px; text-align: center; font-size: 13px; color: var(--muted); }
+  select { background: #252528; border: 1px solid var(--line); padding: 9px; color: var(--text); border-radius: 10px; font: inherit; }
+  .history-controls { display: flex; gap: 10px; margin: 14px 0; align-items: center; flex-wrap: wrap; }
+  .history-controls select { flex: 1; min-width: 110px; }
+  #historyProvider { flex-basis: 100%; }
+  .history-chart { display: flex; align-items: end; gap: 4px; height: 160px; padding: 20px 0 0; }
+  .history-bar { flex: 1; min-width: 0; background: var(--codex-b); border: 0; border-radius: 3px 3px 0 0; padding: 0; cursor: pointer; }
+  .history-bar.missing { background: var(--fill); min-height: 3px; }
+  .history-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; padding-top: 7px; }
+  #historySummary, #historyDetail, #historyStatus { font-size: 14px; color: var(--muted); }
+  #historyDetail { min-height: 40px; }
+  .history-options { display: grid; gap: 12px; }
+  #keyView { max-width: 440px; margin: auto; }
+  .footnote { margin-top: auto; color: var(--muted); text-align: center; font-size: 12px; padding: 12px 0; }
+  @media (max-width: 580px) {
+    main { max-width: 440px; }
+    #meters.open { grid-template-columns: minmax(0, 1fr); align-content: start; padding: 32px 0; gap: 38px; }
+    .ring { width: 200px; height: 200px; }
+    .session { width: 210px; }
+    .meter { gap: 11px; }
+  }
+  .groups { list-style: none; margin: 0; padding: 0; width: 240px; font-size: 12px; color: var(--muted); }
+  .groups li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+  .groups li[aria-current] b { color: var(--text); }
+  .panel code { font-size: 12px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
 <main>
   <header>
     <h1>Pacedex</h1>
-    <button class="tool" id="settings" aria-label="Settings"></button>
+    <nav aria-label="App controls"><button class="tool" id="historyBtn">History</button><button class="tool" id="settings" aria-label="Settings"></button></nav>
   </header>
+  <p class="intro">Your week, at your pace. Usage and time, side by side.</p>
 
   <section class="view" id="keyView">
     <div class="welcome">
@@ -177,6 +214,7 @@
   </section>
 
   <section class="view" id="meters" aria-live="polite"></section>
+  <p class="footnote">Colour is usage · White marker is time · Tap a ring for reset details</p>
 </main>
 
 <div class="scrim" id="scrim"></div>
@@ -185,39 +223,31 @@
     <h2 id="sheetTitle">Settings</h2>
     <button class="tool" id="sheetClose" aria-label="Done"></button>
   </div>
+  <div class="panel"><div class="panel-head"><h2>Visible providers</h2></div><p>Choose the meters shown in this app. Unavailable providers never show readings.</p><div id="providerChoices" class="switches"></div></div>
   <div class="panel" data-provider="claude">
     <div class="panel-head"><span class="tile claude" data-logo="claude"></span><h2>Claude Code</h2><span class="status"></span></div>
-    <div class="actions" data-when="connected">
-      <button class="btn quiet small" data-reconnect>Sign in again</button>
-      <button class="btn quiet small danger" data-unlink="claude">Disconnect</button>
-    </div>
-    <div data-when="flow">
-      <button class="btn" data-step="claude-start">Sign in with Claude</button>
-      <p>Approve, then paste the code Claude shows you.</p>
-      <input id="claudeCode" autocomplete="off" placeholder="Paste code" aria-label="Claude sign-in code">
-      <button class="btn quiet" data-step="claude-finish">Connect</button>
-    </div>
+    <p>Set this as your Claude Code statusline command. Limits appear after a response, for eligible plans.</p>
+    <p><code>node collectors/claude-statusline.mjs</code></p>
+    <div class="actions" data-when="connected"><button class="btn quiet small danger" data-unlink="claude">Clear readings</button></div>
   </div>
   <div class="panel" data-provider="codex">
     <div class="panel-head"><span class="tile codex" data-logo="codex"></span><h2>Codex</h2><span class="status"></span></div>
-    <div class="actions" data-when="connected">
-      <button class="btn quiet small" data-reconnect>Sign in again</button>
-      <button class="btn quiet small danger" data-unlink="codex">Disconnect</button>
-    </div>
-    <div data-when="flow">
-      <button class="btn" data-step="codex-start">Sign in with ChatGPT</button>
-      <div id="codexWait" hidden>
-        <p>Enter this code at <a id="codexUrl" target="_blank" rel="noopener">auth.openai.com/codex/device</a></p>
-        <div class="devcode" id="codexCode"></div>
-        <p id="codexState">Waiting for approval…</p>
-      </div>
-    </div>
+    <p>Run on the computer where the Codex CLI is signed in, by hand or on a schedule you choose.</p>
+    <p><code>node collectors/codex.mjs</code></p>
+    <div class="actions" data-when="connected"><button class="btn quiet small danger" data-unlink="codex">Clear readings</button></div>
+  </div>
+  <div class="panel" data-provider="antigravity">
+    <div class="panel-head"><h2>Antigravity</h2><span class="status"></span></div>
+    <p>Run on the computer where the Antigravity CLI is signed in. It reads <b>agy usage --json</b>.</p>
+    <p><code>node collectors/antigravity.mjs</code></p>
+    <div class="actions" data-when="connected"><button class="btn quiet small danger" data-unlink="antigravity">Clear readings</button></div>
   </div>
   <div class="panel">
     <div class="panel-head"><span class="tile"><img src="/icon-192.png" alt=""></span><h2>Widget</h2></div>
     <p>1. Copy the script and paste it into a new script in the Scriptable app named <b>Pacedex</b>.</p>
     <button class="btn quiet" data-step="widget-copy">Copy script</button>
     <p>2. Connect it, then add a medium Scriptable widget to your Home Screen and pick Pacedex.</p>
+    <p class="fine">In Scriptable, set the widget parameter to provider IDs separated by commas to choose its columns (for example, claude,codex). The widget key can read only current usage.</p>
     <a class="btn" id="widgetConnect">Connect widget</a>
   </div>
   <div class="panel" id="notify">
@@ -238,6 +268,7 @@
       <div class="switches">
         <label class="switch"><span data-logo="claude">Claude Code</span><input type="checkbox" data-pref="services.claude"></label>
         <label class="switch"><span data-logo="codex">Codex</span><input type="checkbox" data-pref="services.codex"></label>
+        <label class="switch"><span><span>Antigravity<small>Each model group separately</small></span></span><input type="checkbox" data-pref="services.antigravity"></label>
       </div>
       <p class="fine">Sent between 8 and 10 AM or 6 and 9 PM. Each alert goes out at most once per service per week, and something's-wrong alerts once per problem.</p>
       <div class="actions">
@@ -249,7 +280,31 @@
   <button class="textbtn" id="forgetKey">Forget access key on this phone</button>
 </section>
 
-<script>
+<section class="sheet glass" id="historySheet" role="dialog" aria-modal="true" aria-labelledby="historyTitle" inert>
+  <div class="sheet-head"><h2 id="historyTitle">Usage history</h2><button class="tool" id="historyClose" aria-label="Close history">×</button></div>
+  <div class="panel">
+    <h3>Keep a history, only if you choose</h3>
+    <p>Off by default. Store usage percentages and reset times in your own Worker, starting with the next successful reading. No account details or sign-ins are recorded here.</p>
+    <div class="history-options">
+      <label class="switch"><span>Collect usage history</span><input id="historyEnabled" type="checkbox"></label>
+      <label class="switch"><span><span>Include Antigravity<small>Off until you choose it. One series per model group.</small></span></span><input id="historyAntigravity" type="checkbox"></label>
+      <label>Retention <select id="historyRetention" aria-label="History retention"><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option><option value="24">24 months</option></select></label>
+      <button class="btn quiet" id="historySave">Save history preferences</button>
+    </div>
+    <p id="historyStatus" role="status">Loading preferences…</p>
+  </div>
+  <div class="panel">
+    <div class="history-controls"><select id="historyProvider" aria-label="History provider"></select><select id="historyRange" aria-label="History view"><option value="days">Daily changes</option><option value="weeks">Weekly peaks</option></select></div>
+    <p id="historySummary"></p><div id="historyChart" class="history-chart" role="group" aria-label="Recorded usage chart"></div><div id="historyAxis" class="history-axis"></div><p id="historyDetail">Select a bar for details.</p>
+    <p class="fine">Daily bars show observed increases, not a complete usage ledger. Gaps mean no observation. Weekly bars show the highest recorded percentage in each provider reset window.</p>
+    <div class="actions"><button class="btn quiet small" id="historyExport">Export JSON</button><button class="btn quiet small danger" id="historyDelete">Delete all history</button></div>
+    <p class="fine">Turning collection off preserves retained history. Delete removes recorded points and turns collection off. History stays out of browser storage and the widget.</p>
+  </div>
+</section>
+
+<script type="module">
+import { PROVIDERS, selectedProviders, windowState, providerState, WEEK_MS, SESSION_MS } from "/providers.js";
+import { historySeries } from "/history-view.js";
 // Icons: Lucide (ISC). Brand marks: LobeHub icons (MIT).
 const ICONS = {
   settings: '<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
@@ -269,12 +324,6 @@ const LOGOS = {
 // outline of time to come, UNUSED (shared) the time gone without use, and dim
 // the empty ring when the week's position is unknown.
 // The widget uses the same values.
-const PROVIDERS = [
-  { id: "claude", name: "Claude Code", aura: "var(--claude)", staleMin: 60,
-    stops: ["#A8482C", "#D97757", "#F2A27F"], dim: "#3A221A", line: "#8A4A34" },
-  { id: "codex", name: "Codex", aura: "var(--codex-b)", staleMin: 120,
-    stops: ["#3941FF", "#7A9DFF", "#B1A7FF"], dim: "#232B4A", line: "#5466B0" },
-];
 const UNUSED = "#3A3A3C";
 const R = 84, W = 16, C = 2 * Math.PI * R;
 const WEEK = 7 * 864e5;
@@ -286,16 +335,24 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
 let snapshot = null;
+let historyData = null;
+let historyEpoch = 0, authEpoch = 0;
+let sheetReturnFocus = null;
 let firstPaint = true;
-const reconnecting = new Set();
+let visibleIds;
+try { visibleIds = JSON.parse(store.get("pacedex.providers")); } catch {}
 
 async function api(path, opts = {}) {
+  const requestedKey = store.get("key") || "";
+  const requestedEpoch = authEpoch;
   const res = await fetch(path, {
     ...opts,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${store.get("key") || ""}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${requestedKey}` },
   });
-  if (res.status === 401) { store.del("key"); show("key"); throw new Error("That access key didn't work. Enter it again."); }
+  if ((store.get("key") || "") !== requestedKey || requestedEpoch !== authEpoch) throw new Error("Access key changed. Request discarded.");
+  if (res.status === 401) { authEpoch++; historyEpoch++; store.del("key"); store.del("snapshot"); snapshot = null; historyData = null; $("#meters").replaceChildren(); $("#historyChart").replaceChildren(); $("#historySummary").textContent = ""; show("key"); throw new Error("That access key didn't work. Enter it again."); }
   const data = await res.json();
+  if ((store.get("key") || "") !== requestedKey || requestedEpoch !== authEpoch) throw new Error("Access key changed. Request discarded.");
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -304,15 +361,25 @@ function show(v) {
   $("#keyView").classList.toggle("open", v === "key");
   $("#meters").classList.toggle("open", v === "meters");
   $("#settings").hidden = v === "key";
+  $("#historyBtn").hidden = v === "key";
   if (v === "key") openSheet(false);
 }
 
-function openSheet(open) {
+function openSheet(open, which = "settings") {
+  if (open && !document.body.classList.contains("sheet-open")) sheetReturnFocus = document.activeElement;
   document.body.classList.toggle("sheet-open", open);
-  $("#sheet").inert = !open;
-  if (open) { renderSettings(); prepWidget(); prepNotify(); }
-  else reconnecting.clear();
+  $("main").inert = open;
+  for (const id of ["sheet", "historySheet"]) {
+    const active = open && id === (which === "history" ? "historySheet" : "sheet");
+    $("#" + id).inert = !active;
+    $("#" + id).classList.toggle("active", active);
+  }
+  if (open && which === "settings") { renderSettings(); prepWidget(); prepNotify(); }
+  else if (open) loadHistory();
+  if (open) $(which === "history" ? "#historyClose" : "#sheetClose").focus();
+  else sheetReturnFocus?.focus?.();
 }
+window.openSheet = openSheet;
 
 // The widget gets its own read-only key and this Worker's address, handed to
 // Scriptable through its URL scheme so neither has to be typed or copied.
@@ -395,15 +462,6 @@ function short(ms) {
   if (d) return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
   if (h) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
   return m < 1 ? "now" : `${m}m`;
-}
-
-// The relay's schedule, "7,37 * * * *" in codex-usage.yml, is in UTC. Stepping
-// through UTC minutes keeps it right in half-hour zones like India's too.
-function nextRelayRun(now = new Date()) {
-  const t = new Date(now);
-  t.setUTCSeconds(0, 0);
-  do t.setUTCMinutes(t.getUTCMinutes() + 1); while (t.getUTCMinutes() % 30 !== 7);
-  return t;
 }
 
 const pt = (t, r) => { const a = 2 * Math.PI * t - Math.PI / 2; return `${(100 + r * Math.cos(a)).toFixed(2)} ${(100 + r * Math.sin(a)).toFixed(2)}`; };
@@ -500,46 +558,64 @@ function sessionBar(p, used, resetAt) {
   }
   return `<div class="session">
     <svg viewBox="0 0 ${L} ${H + 2 * Y}" aria-hidden="true">${out}</svg>
-    <div><span><b>${used ?? 0}%</b> 5-hour</span><span>${resetAt ? `resets in ${short(resetAt - Date.now())}` : "not started"}</span></div>
+    <div><span><b>${used == null ? "—" : used + "%"}</b> 5-hour</span><span>${resetAt ? `resets in ${short(resetAt - Date.now())}` : "reset unknown"}</span></div>
   </div>`;
 }
 
 function meterHtml(prov) {
   const p = snapshot?.[prov.id] || {};
-  const logo = prov.id === "codex" ? LOGOS.codex("cxMark") : LOGOS.claude();
-  if (!p.linked) {
-    return `<article class="meter" aria-label="${prov.name}: not connected">${ring(prov, null, logo)}
-      <button class="btn small quiet" onclick="openSheet(true)">Connect ${prov.name}</button></article>`;
+  const state = providerState(prov, p);
+  const logo = LOGOS[prov.id] ? LOGOS[prov.id](prov.id + "Mark") : prov.supported ? "" : '<span class="unavailable-icon" aria-hidden="true">—</span>';
+  const heading = `<h2>${prov.name}</h2>`;
+  if (state === "unavailable") {
+    return `<article class="meter" data-state="unavailable" aria-label="${prov.name}: unavailable">${heading}${ring(prov, null, logo + '<span class="ring-state">Unavailable</span>')}
+      <p class="caption">No authorized usage interface</p><span class="reading-status">No readings collected</span></article>`;
   }
-  const w = p.weekly;
-  const used = w ? Math.floor(w.used_percent) : null;
-  const resetAt = w?.resets_at ? new Date(w.resets_at) : null;
+  if (state === "unlinked") {
+    return `<article class="meter" data-state="unlinked" aria-label="${prov.name}: not connected">${heading}${ring(prov, null, logo)}
+      <button class="btn small quiet" onclick="openSheet(true)">Set up ${prov.name}</button></article>`;
+  }
+  const weekly = windowState(p.weekly, WEEK_MS);
+  const used = weekly.used;
+  const resetAt = weekly.reset ? new Date(weekly.reset) : null;
   const age = p.fetched_at ? Date.now() - p.fetched_at : null;
 
   let alert = "";
-  if (p.needs_relink) alert = `<button class="alert" onclick="openSheet(true)">Sign-in expired, reconnect</button>`;
-  else if (age == null) alert = `<span class="alert">${prov.id === "codex"
-    ? `First update expected around ${nextRelayRun().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-    : "Waiting for first update"}</span>`;
-  else if (age > prov.staleMin * 6e4) alert = `<span class="alert">Not updated for ${short(age)}</span>`;
+  if (state === "error") alert = `<span class="alert">Update failed · showing last reading</span>`;
+  else if (state === "waiting") alert = `<span class="alert">Waiting for first update</span>`;
+  else if (state === "stale") alert = `<span class="alert">Not updated for ${short(age)}</span>`;
+  else alert = `<span class="reading-status">Updated ${short(age) === "now" ? "just now" : short(age) + " ago"}</span>`;
 
-  const s = p.session;
-  const sUsed = s ? Math.floor(s.used_percent) : null;
-  const sReset = s?.resets_at ? new Date(s.resets_at) : null;
+  const s = windowState(p.session, SESSION_MS);
+  const sUsed = s.used;
+  const sReset = s.reset ? new Date(s.reset) : null;
   const label = `${prov.name}: ${used ?? "unknown"}% of weekly limit used${resetAt ? `, resets in ${short(resetAt - Date.now())}` : ""}`
-    + (s ? `. ${sUsed}% of 5-hour limit used${sReset ? `, resets in ${short(sReset - Date.now())}` : ""}` : "");
+    + `. ${sUsed ?? "unknown"}% of 5-hour limit used${sReset ? `, resets in ${short(sReset - Date.now())}` : ""}`;
   const when = resetAt && `<div class="when"><b>${short(resetAt - Date.now())}</b>
     <span>${resetAt.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</span></div>`;
-  return `<article class="meter" aria-label="${label}" ${resetAt ? "data-reset" : ""}>
-    ${ring(prov, used, logo, resetAt, when)}
-    ${s ? sessionBar(prov, sUsed, sReset) : ""}
+  const unknown = used == null ? `<span class="ring-state">${weekly.state === "expired" ? "Reset pending" : "No reading"}</span>` : "";
+  return `<article class="meter" data-state="${state}" aria-label="${label}" ${resetAt ? "data-reset" : ""}>
+    ${heading}${ring(prov, used, logo + unknown, resetAt, when)}
+    <p class="weekly-meta">Weekly · ${resetAt ? `resets in ${short(resetAt - Date.now())}` : weekly.state === "expired" ? "waiting for a new window" : "reset unknown"}</p>
+    ${sessionBar(prov, sUsed, sReset)}
+    ${s.state === "expired" ? '<span class="caption">5-hour reset pending</span>' : ""}
+    ${groupList(p)}
     ${alert}
   </article>`;
 }
 
+// Several model groups are listed separately; they are never added together.
+function groupList(p) {
+  if (!(p.groups?.length > 1)) return "";
+  const value = (w, duration) => { const s = windowState(w, duration); return s.used != null ? s.used + "%" : s.state === "expired" ? "reset pending" : "—"; };
+  return `<ul class="groups" aria-label="Model groups">${p.groups.map((g) => `<li${g.id === p.group ? ' aria-current="true"' : ""}><b>${escapeText(g.id)}</b><span>week ${value(g.weekly, WEEK_MS)} · 5h ${value(g.session, SESSION_MS)}</span></li>`).join("")}</ul>`;
+}
+const escapeText = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 function render() {
   if (!snapshot) return;
-  $("#meters").innerHTML = PROVIDERS.map(meterHtml).join("");
+  $("#meters").innerHTML = selectedProviders(visibleIds).map(meterHtml).join("");
+  document.querySelectorAll(".meter[data-reset] .ring").forEach((el) => { el.tabIndex = 0; el.setAttribute("role", "button"); el.setAttribute("aria-label", "Show reset time"); });
   if (firstPaint) {
     firstPaint = false;
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -557,6 +633,7 @@ document.addEventListener("click", (ev) => {
 });
 
 function renderSettings() {
+  $("#providerChoices").innerHTML = PROVIDERS.map((p) => `<label class="switch"><span>${p.name}${p.supported ? "" : " · unavailable"}</span><input type="checkbox" data-visible="${p.id}" ${selectedProviders(visibleIds).includes(p) ? "checked" : ""}></label>`).join("");
   document.querySelectorAll(".tile[data-logo]").forEach((el) => {
     el.innerHTML = el.dataset.logo === "codex" ? LOGOS.codex("cxSet") : LOGOS.claude();
   });
@@ -564,19 +641,17 @@ function renderSettings() {
   document.querySelectorAll(".switch [data-logo]").forEach((el) => {
     if (!el.querySelector("svg")) el.insertAdjacentHTML("afterbegin", el.dataset.logo === "codex" ? LOGOS.codex("cxSw") : LOGOS.claude());
   });
-  for (const { id } of PROVIDERS) {
+  for (const { id } of PROVIDERS.filter((p) => p.supported)) {
     const p = snapshot?.[id];
     const panel = $(`[data-provider="${id}"]`);
-    const ok = p?.linked && !p.needs_relink;
     const status = panel.querySelector(".status");
-    status.className = `status ${ok ? "ok" : p?.needs_relink ? "bad" : ""}`;
-    status.innerHTML = ok ? `${icon("check")}Connected` : p?.needs_relink ? "Expired" : "Not connected";
-    panel.querySelector('[data-when="connected"]').hidden = !ok;
-    panel.querySelector('[data-when="flow"]').hidden = ok && !reconnecting.has(id);
+    status.className = `status ${p?.linked ? "ok" : ""}`;
+    status.innerHTML = p?.linked ? `${icon("check")}Reporting` : "No readings";
+    panel.querySelector('[data-when="connected"]').hidden = !p?.linked;
   }
 }
 
-// Reads the Worker's saved snapshot; it never asks Claude or Codex directly.
+// Reads the readings the collectors pushed; it never asks a provider.
 // A failed read keeps the last snapshot, whose ages show how old it is.
 async function load() {
   try {
@@ -587,32 +662,92 @@ async function load() {
   if (document.body.classList.contains("sheet-open")) renderSettings();
 }
 
-// ---- connecting ----
-let codexTimer = null;
+// ---- preferences ----
+document.addEventListener("change", (ev) => {
+  if (!ev.target.matches("[data-visible]")) return;
+  const selected = [...document.querySelectorAll("[data-visible]:checked")].map((el) => el.dataset.visible);
+  if (!selected.length) { ev.target.checked = true; return; }
+  visibleIds = selected; store.set("pacedex.providers", JSON.stringify(selected)); render();
+});
+
+// History is held only in memory. Existing current snapshot and preferences
+// retain their original storage keys; old preview history is discarded.
+store.del("history");
+async function loadHistory() {
+  const epoch = ++historyEpoch;
+  $("#historyStatus").textContent = "Loading preferences…";
+  try {
+    const loaded = await api("/api/history");
+    if (epoch !== historyEpoch) return;
+    historyData = loaded;
+    const cfg = loaded;
+    $("#historyEnabled").checked = cfg.enabled;
+    $("#historyAntigravity").checked = !!cfg.antigravity;
+    if (![...$("#historyRetention").options].some((o) => +o.value === cfg.retentionMonths)) $("#historyRetention").add(new Option(`${cfg.retentionMonths} months`, cfg.retentionMonths));
+    $("#historyRetention").value = String(cfg.retentionMonths);
+    $("#historyStatus").textContent = cfg.enabled ? "Collection on · next successful readings will be recorded." : "Collection off · retained observations remain until they expire or you delete them.";
+    renderHistory();
+  } catch (e) { if (epoch === historyEpoch) $("#historyStatus").textContent = e.message; }
+}
+function renderHistory() {
+  historyChoices();
+  const id = $("#historyProvider").value, range = $("#historyRange").value;
+  const points = historyData?.providers?.[id] || [];
+  const bars = historySeries(points, range);
+  const known = bars.filter((b) => b.value != null);
+  const max = Math.max(10, ...known.map((b) => b.value));
+  const date = (ms) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
+  $("#historySummary").textContent = known.length ? `${range === "days" ? "Observed daily change" : "Weekly peak"} · ${Math.round(known.reduce((s, b) => s + b.value, 0) / known.length * 10) / 10}% average across ${known.length} observed ${range === "days" ? "days" : "windows"}` : "No observations in this view. Enable collection to begin with your next reading.";
+  $("#historyChart").replaceChildren(...bars.map((b) => {
+    const button = document.createElement("button"); button.className = "history-bar" + (b.value == null ? " missing" : "");
+    button.style.height = b.value == null ? "3px" : `${Math.max(3, b.value / max * 100)}%`;
+    if (b.value != null) button.style.background = PROVIDERS.find((p) => p.id === id.split("~")[0])?.stops[1] || "var(--codex-b)";
+    const label = `${date(b.at)}: ${b.value == null ? "no observation" : b.value + "%"}`;
+    button.setAttribute("aria-label", label); button.title = label;
+    button.onclick = () => { $("#historyDetail").textContent = label + (b.reset ? ` · resets ${date(b.reset)}` : ""); };
+    return button;
+  }));
+  $("#historyAxis").replaceChildren(...(bars.length ? [bars[0], bars.at(-1)] : []).map((b) => { const span = document.createElement("span"); span.textContent = date(b.at); return span; }));
+  $("#historyDetail").textContent = "Select a bar for details. Missing observations are not zero usage.";
+}
+// One choice per recorded Antigravity model group; their totals are never combined.
+function historyChoices() {
+  const select = $("#historyProvider"), chosen = select.value;
+  select.replaceChildren(...PROVIDERS.filter((p) => p.supported).flatMap((p) => {
+    const groups = Object.keys(historyData?.providers || {}).filter((k) => k.startsWith(`${p.id}~`)).sort();
+    return groups.length ? groups.map((k) => new Option(`${p.name} · ${k.slice(p.id.length + 1)}`, k)) : [new Option(p.name, p.id)];
+  }));
+  if ([...select.options].some((o) => o.value === chosen)) select.value = chosen;
+}
+historyChoices();
+$("#historyProvider").onchange = $("#historyRange").onchange = renderHistory;
+$("#historySave").onclick = async () => {
+  historyEpoch++;
+  $("#historySave").disabled = true;
+  try { await api("/api/history/settings", { method: "POST", body: JSON.stringify({ enabled: $("#historyEnabled").checked, antigravity: $("#historyAntigravity").checked, retentionMonths: +$("#historyRetention").value }) }); await loadHistory(); }
+  catch (e) { $("#historyStatus").textContent = e.message; }
+  finally { $("#historySave").disabled = false; }
+};
+$("#historyExport").onclick = async () => {
+  try {
+    const data = await api("/api/history/export");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a"); a.href = url; a.download = "pacedex-history.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { $("#historyStatus").textContent = e.message; }
+};
+$("#historyDelete").onclick = async () => {
+  if (!confirm("Delete all recorded usage history and turn collection off? Current readings and sign-ins are kept.")) return;
+  historyEpoch++;
+  try { const settings = await api("/api/history", { method: "DELETE" }); historyData = { ...settings, providers: { claude: [], codex: [] } }; $("#historyEnabled").checked = false; $("#historyAntigravity").checked = false; renderHistory(); $("#historyStatus").textContent = "Collection off · recorded history deleted."; }
+  catch (e) { $("#historyStatus").textContent = e.message; }
+};
+
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-step],[data-unlink],[data-reconnect]");
+  const t = ev.target.closest("[data-step],[data-unlink]");
   if (!t) return;
   const step = t.dataset.step, unlink = t.dataset.unlink;
   try {
-    if (t.hasAttribute("data-reconnect")) {
-      reconnecting.add(t.closest("[data-provider]").dataset.provider);
-      renderSettings();
-    } else if (step === "claude-start") {
-      const tab = window.open("about:blank", "_blank");
-      const { url } = await api("/api/claude/start", { method: "POST" });
-      if (tab) tab.location = url; else location.href = url;
-    } else if (step === "claude-finish") {
-      await api("/api/claude/finish", { method: "POST", body: JSON.stringify({ code: $("#claudeCode").value }) });
-      $("#claudeCode").value = "";
-      openSheet(false); load();
-    } else if (step === "codex-start") {
-      const r = await api("/api/codex/start", { method: "POST" });
-      $("#codexCode").textContent = r.user_code;
-      $("#codexUrl").href = r.verification_url;
-      $("#codexWait").hidden = false;
-      clearInterval(codexTimer);
-      codexTimer = setInterval(pollCodex, Math.max(5, r.interval) * 1000);
-    } else if (step === "widget-copy") {
+    if (step === "widget-copy") {
       // Safari only allows a clipboard write inside the tap, so the fetch is
       // handed to the clipboard as a pending item rather than awaited first.
       const text = fetch("/widget/pacedex.js", { cache: "no-store" }).then((r) => r.text());
@@ -644,32 +779,32 @@ document.addEventListener("click", async (ev) => {
       t.textContent = "Sent";
       setTimeout(() => { t.textContent = "Send test"; }, 3000);
     } else if (unlink) {
-      if (!confirm(`Disconnect ${unlink === "claude" ? "Claude Code" : "Codex"}? Its meter stops updating until you connect it again.`)) return;
+      if (!confirm(`Clear ${PROVIDERS.find((p) => p.id === unlink)?.name || "provider"} readings? A running collector will report again.`)) return;
       await api("/api/unlink", { method: "POST", body: JSON.stringify({ provider: unlink }) });
       await load();
     }
   } catch (e) { alert(e.message); }
 });
 
-async function pollCodex() {
-  try {
-    const r = await api("/api/codex/poll", { method: "POST" });
-    if (r.status === "linked") {
-      clearInterval(codexTimer);
-      $("#codexWait").hidden = true;
-      openSheet(false); load();
-    }
-  } catch (e) { clearInterval(codexTimer); $("#codexState").textContent = e.message; }
-}
-
 $("#settings").innerHTML = icon("settings");
 $("#sheetClose").innerHTML = icon("close");
 document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
 $("#settings").onclick = () => openSheet(true);
+$("#historyBtn").onclick = () => openSheet(true, "history");
+$("#historyClose").onclick = () => openSheet(false);
 $("#sheetClose").onclick = $("#scrim").onclick = () => openSheet(false);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") openSheet(false); });
-$("#keySave").onclick = () => { store.set("key", $("#keyInput").value.trim()); show("meters"); load(); };
-$("#forgetKey").onclick = () => { store.del("key"); store.del("snapshot"); show("key"); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") openSheet(false);
+  if (["Enter", " "].includes(e.key) && e.target.matches(".meter[data-reset] .ring")) { e.preventDefault(); e.target.click(); }
+  if (e.key === "Tab" && document.body.classList.contains("sheet-open")) {
+    const controls = [...document.querySelectorAll(".sheet.active button,.sheet.active input,.sheet.active select,.sheet.active a[href]")].filter((el) => !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
+});
+$("#keySave").onclick = () => { authEpoch++; historyEpoch++; store.del("snapshot"); snapshot = null; historyData = null; $("#meters").replaceChildren(); store.set("key", $("#keyInput").value.trim()); $("#keyInput").value = ""; show("meters"); load(); };
+$("#forgetKey").onclick = () => { authEpoch++; historyEpoch++; store.del("key"); store.del("snapshot"); store.del("history"); snapshot = null; historyData = null; $("#meters").replaceChildren(); $("#historyChart").replaceChildren(); $("#historySummary").textContent = ""; show("key"); };
 // While the app is on screen it re-reads the snapshot every minute, so the
 // numbers keep up with the Worker's schedule without any tapping.
 document.addEventListener("visibilitychange", () => { if (!document.hidden && store.get("key")) load(); });
@@ -677,7 +812,7 @@ setInterval(() => { if (!document.hidden && store.get("key")) load(); }, 60000);
 
 // Opening /#key=... saves the key so it doesn't have to be typed.
 const fragKey = new URLSearchParams(location.hash.slice(1)).get("key");
-if (fragKey) { store.set("key", fragKey); history.replaceState(null, "", "/"); }
+if (fragKey) { if (store.get("key") !== fragKey) store.del("snapshot"); store.set("key", fragKey); history.replaceState(null, "", "/"); }
 try { snapshot = JSON.parse(store.get("snapshot")); } catch {}
 if (store.get("key")) { show("meters"); render(); load(); } else show("key");
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");

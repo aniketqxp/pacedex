@@ -1,7 +1,7 @@
 {
   "name": "pacedex",
   "version": "1.0.0",
-  "description": "Weekly Claude Code and Codex usage as rings on your iPhone, from a Cloudflare Worker you own.",
+  "description": "Weekly Claude Code, Codex and Antigravity quota as rings on your iPhone, from a Cloudflare Worker you own.",
   "type": "module",
   "private": true,
   "license": "MIT",
@@ -10,12 +10,16 @@
     "node": ">=20"
   },
   "scripts": {
+    "dev": "node scripts/local-server.mjs",
+    "test:browser": "playwright test",
+    "screenshots": "playwright test --grep screenshots && node scripts/capture-widget.mjs",
     "setup": "node scripts/setup.mjs",
     "deploy": "wrangler deploy",
     "test": "node --test",
-    "check": "node --check src/worker.js && node --check scripts/setup.mjs && node --check scripts/relay.mjs && node --test"
+    "check": "node --check src/worker.js && node --check src/history.js && node --check public/providers.js && node --check public/history-view.js && node --check scripts/local-server.mjs && node --check scripts/capture-widget.mjs && node --check scripts/setup.mjs && node --check src/ingest.js && node --check collectors/lib.mjs && node --check collectors/claude-statusline.mjs && node --check collectors/codex.mjs && node --check collectors/antigravity.mjs && node --check scripts/verify-live.mjs && node --test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "qrcode": "^1.5.4",
     "wrangler": "^4.156.0"
   }

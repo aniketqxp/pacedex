@@ -2,19 +2,20 @@
 // pure function of the snapshot, the clock and the saved state, so the cron,
 // the test button and the tests all run the same code.
 
+import { PROVIDERS } from "../public/providers.js";
 const H = 3600 * 1000, D = 24 * H, WEEK = 7 * D;
 
-export const NAMES = { claude: "Claude Code", codex: "Codex" };
+export const NAMES = Object.fromEntries(PROVIDERS.filter((p) => p.supported).map((p) => [p.id, p.name]));
 export const SERVICES = Object.keys(NAMES);
 // Readings older than this are too old to judge pace from (the app's own limits).
-const FRESH_MS = { claude: 60 * 60 * 1000, codex: 120 * 60 * 1000 };
+const FRESH_MS = Object.fromEntries(PROVIDERS.filter((p) => p.supported).map((p) => [p.id, p.staleMin * 60000]));
 const BROKEN_AFTER = 6 * H;
 // Local hours [from, to) when anything may be sent.
 const WINDOWS = [{ id: "am", from: 8, to: 10 }, { id: "pm", from: 18, to: 21 }];
 
 export const DEFAULT_PREFS = {
   ahead: true, behind: true, broken: true, recap: false,
-  services: { claude: true, codex: true },
+  services: Object.fromEntries(PROVIDERS.filter((p) => p.supported).map((p) => [p.id, !p.alertsOptIn])),
 };
 
 // ---------- formatting ----------
@@ -105,7 +106,7 @@ function agePhrase(ms) {
 
 // The numbers pace is judged on, or null when they can't be trusted.
 export function reading(p, service, now) {
-  if (!p?.linked || p.needs_relink || !p.fetched_at) return null;
+  if (!SERVICES.includes(service) || !p?.linked || p.needs_relink || p.error || !Number.isFinite(p.fetched_at) || p.fetched_at <= 0 || p.fetched_at > now + 60000) return null;
   if (now - p.fetched_at > FRESH_MS[service]) return null;
   const u = p.weekly?.used_percent, reset = Date.parse(p.weekly?.resets_at);
   if (pct(u) == null || !Number.isFinite(reset)) return null;
@@ -178,22 +179,38 @@ function rawLine(item, now, fmt) {
 export function compose(item, now, fmt) {
   const body = item && line(item, now, fmt);
   if (!body) return null;
-  return { title: NAMES[item.service], body, icon: `/widget/${item.service}.png`, tag: `usage-${item.service}`, url: "/" };
+  const title = item.group ? `${NAMES[item.service]} · ${item.group}` : NAMES[item.service];
+  // Antigravity has no bundled mark, so it uses the app's own icon.
+  const icon = item.service === "antigravity" ? "/icon-192.png" : `/widget/${item.service}.png`;
+  return { title, body, icon, tag: `usage-${item.key || item.service}`, url: "/" };
 }
 
 // Where a service stands right now, for the test button.
 export function statusItem(service, p, now) {
   const kind = problem(p, now);
   if (kind) return { service, type: "broken", kind, since: p.fetched_at };
-  const u = p?.weekly?.used_percent;
-  if (!p?.linked || pct(u) == null) return null;
-  const reset = Date.parse(p.weekly.resets_at);
-  return { service, type: "status", used: u, reset: Number.isFinite(reset) && reset > now ? reset : null };
+  const r = reading(p, service, now);
+  return r ? { service, type: "status", used: r.used, reset: r.reset } : null;
+}
+
+// What is judged separately: a service, and for Antigravity also each of its
+// model groups. The service's own entry then only reports a broken connection.
+function targets(s, p, now) {
+  if (s !== "antigravity" || !p?.groups?.length) return [{ key: s, p }];
+  const own = { key: s, p: { ...p, weekly: null } };
+  if (problem(p, now)) return [{ key: s, p }];
+  return [own, ...p.groups.map((g) => ({
+    key: `${s}~${g.id}`, group: p.groups.length > 1 ? g.id : null,
+    p: { ...p, weekly: g.weekly ?? null },
+  }))];
 }
 
 // The test button sends each linked service as it stands, in the real wording.
 export function testPayloads(snapshot, now, fmt) {
-  const out = SERVICES.map((s) => compose(statusItem(s, snapshot?.[s], now), now, fmt)).filter(Boolean);
+  const out = SERVICES.flatMap((s) => targets(s, snapshot?.[s], now).map(({ key, group, p }) => {
+    const item = statusItem(s, p, now);
+    return compose(item && { ...item, key, group }, now, fmt);
+  })).filter(Boolean);
   return out.length ? out : [{ title: "Pacedex", body: "Notifications are working.", icon: "/icon-192.png", tag: "usage", url: "/" }];
 }
 
@@ -225,7 +242,7 @@ export function lastWindowBefore(reset, now, tz) {
 // One service's next notification, worked out from its own readings, reset
 // and history alone. Returns { payload, state } (payload null when only a mark
 // was cleared) or null. `st` is never mutated.
-function decideOne(s, p, prefs, st, now, fmt) {
+function decideOne(s, { key, group, p }, prefs, st, now, fmt) {
   const win = windowAt(now, fmt.tz);
   const marks = { ...st.marks };
   const item = itemFor(s, p, now);
@@ -249,7 +266,7 @@ function decideOne(s, p, prefs, st, now, fmt) {
     }
   }
 
-  const payload = compose(pick, now, fmt);
+  const payload = compose(pick && { ...pick, key, group }, now, fmt);
   if (payload) return { payload, state: { marks, window: win } };
   return JSON.stringify(marks) !== JSON.stringify(st.marks || {}) ? { payload: null, state: { ...st, marks } } : null;
 }
@@ -258,7 +275,9 @@ function decideOne(s, p, prefs, st, now, fmt) {
 // per service with something to send or save.
 export function decide({ snapshot, prefs, state = {}, now, fmt }) {
   prefs = { ...DEFAULT_PREFS, ...prefs, services: { ...DEFAULT_PREFS.services, ...prefs?.services } };
+  // `service` is the key its state is saved under.
   return SERVICES.filter((s) => prefs.services[s])
-    .map((s) => ({ service: s, ...decideOne(s, snapshot?.[s], prefs, state[s] || {}, now, fmt) }))
+    .flatMap((s) => targets(s, snapshot?.[s], now)
+      .map((t) => ({ service: t.key, ...decideOne(s, t, prefs, state[t.key] || {}, now, fmt) })))
     .filter((r) => "state" in r);
 }
