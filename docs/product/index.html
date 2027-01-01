@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacedex: weekly Claude Code and Codex usage on your iPhone</title>
+<meta name="description" content="Open-source, self-hosted rings showing how much of your weekly Claude Code and Codex allowance you have used, and how far through the week you are.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<style>
+  :root { --text:#f5f5f7; --muted:#9a9aa1; --line:rgba(255,255,255,.11); --surface:rgba(255,255,255,.045); --warn:#ff9f0a; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:16px/1.55 -apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 22px; }
+  a { color:inherit; text-underline-offset:3px; }
+  a:focus-visible, button:focus-visible { outline:2px solid #7a9dff; outline-offset:3px; }
+  h1,h2,h3,p { margin:0; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 0; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:650; font-size:19px; letter-spacing:-.02em; text-decoration:none; }
+  .brand img { width:30px; height:30px; }
+  nav { display:flex; gap:20px; font-size:14px; color:var(--muted); }
+  nav a { text-decoration:none; min-height:44px; display:inline-flex; align-items:center; }
+  nav a:hover { color:var(--text); }
+
+  .hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:56px; align-items:center; padding:44px 0 80px; }
+  h1 { text-wrap:balance; font-size:clamp(36px,5vw,58px); line-height:1.04; letter-spacing:-.04em; font-weight:700; }
+  .lede { margin-top:20px; font-size:18px; color:var(--muted); max-width:30em; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:28px; }
+  .btn { display:inline-flex; align-items:center; min-height:46px; padding:0 20px; border-radius:999px; border:1px solid var(--line); text-decoration:none; font-size:15px; font-weight:600; }
+  .btn.primary { background:var(--text); color:#000; border-color:var(--text); }
+  .fine { margin-top:16px; font-size:13px; color:var(--muted); }
+
+  .demo { border:1px solid var(--line); border-radius:26px; padding:22px 18px; background:radial-gradient(80% 60% at 0% 100%,rgba(217,119,87,.13),transparent),radial-gradient(80% 60% at 100% 0%,rgba(122,157,255,.12),transparent); }
+  .demo-label { font-size:13px; color:var(--muted); text-align:center; }
+  .rings { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+  .meter { text-align:center; min-width:0; }
+  .ring { position:relative; width:100%; max-width:200px; aspect-ratio:1; margin:0 auto; }
+  .ring svg { width:100%; height:100%; display:block; }
+  .centre { position:absolute; inset:0; display:grid; place-content:center; }
+  .centre b { font-size:clamp(30px,4vw,42px); line-height:1; letter-spacing:-.045em; font-variant-numeric:tabular-nums; }
+  .centre b small { font-size:.4em; color:var(--muted); font-weight:500; margin-left:3px; }
+  .centre span { font-size:14px; font-weight:600; color:var(--warn); line-height:1.3; }
+  .meter h3 { font-size:14px; margin-top:12px; }
+  .meter p { font-size:13px; color:var(--muted); min-height:3.1em; }
+  .five { margin-top:10px; font-size:12px; color:var(--muted); }
+  .five svg { display:block; width:100%; height:10px; margin-bottom:4px; }
+  .scenarios { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; margin-top:18px; }
+  .scenarios button { min-height:44px; padding:0 15px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--muted); font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+  .scenarios button[aria-pressed="true"] { background:var(--text); color:#000; }
+
+  section.block { border-top:1px solid var(--line); padding:64px 0; }
+  h2 { font-size:28px; letter-spacing:-.03em; line-height:1.2; }
+  .explain { margin-top:12px; color:var(--muted); max-width:44em; }
+  .three { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:32px; margin-top:28px; }
+  h3 { font-size:16px; margin-bottom:6px; }
+  .three p, .split p, ol li { color:var(--muted); font-size:15px; }
+  .split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:48px; }
+  .split > * { min-width:0; }
+  .split h2 + p { margin-top:14px; }
+  ol { margin:0; padding-left:20px; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+  ol b { color:var(--text); }
+  pre { margin:10px 0 0; padding:12px 14px; border-radius:12px; background:var(--surface); border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--text); }
+  details { border-top:1px solid var(--line); padding:6px 0; }
+  details:last-of-type { border-bottom:1px solid var(--line); }
+  summary { cursor:pointer; font-weight:600; min-height:44px; display:flex; align-items:center; justify-content:space-between; }
+  summary::after { content:"+"; color:var(--muted); }
+  details[open] summary::after { content:"\2212"; }
+  details p { padding-bottom:12px; }
+  footer { border-top:1px solid var(--line); padding:28px 0 40px; font-size:13px; color:var(--muted); display:grid; gap:8px; }
+
+  @media (max-width:820px) {
+    .hero, .split { grid-template-columns:minmax(0,1fr); gap:36px; }
+    .hero { padding:24px 0 56px; }
+    .three { grid-template-columns:minmax(0,1fr); gap:22px; }
+    section.block { padding:48px 0; }
+    nav .opt { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#"><img src="mark.svg" alt="">Pacedex</a>
+    <nav>
+      <a class="opt" href="#features">Features</a>
+      <a href="#self-host">Self-host</a>
+      <a href="https://github.com/aniketqxp/pacedex">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Is your week’s allowance going to last?</h1>
+        <p class="lede">Pacedex shows how much of your weekly Claude Code and Codex allowance you’ve used, against how far through the week you are, on your iPhone’s Home Screen.</p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/aniketqxp/pacedex">Get it on GitHub</a>
+          <a class="btn" href="#self-host">How to self-host</a>
+        </div>
+        <p class="fine">Open source (MIT). You run it on your own Cloudflare and GitHub accounts. Unofficial: not made or endorsed by Anthropic or OpenAI.</p>
+      </div>
+
+      <div class="demo">
+        <p class="demo-label">Demo with invented numbers. Not a live account.</p>
+        <div class="rings" id="meters" aria-live="polite"></div>
+        <div class="scenarios" id="scenarios" role="group" aria-label="Demo scenario"></div>
+      </div>
+    </div>
+
+    <section class="block" id="features">
+      <h2>One glance: usage against time</h2>
+      <p class="explain">Each ring is one service’s week in seven daily segments, starting at its own reset. The white mark is now, colour is usage, and the bar below is the 5-hour window.</p>
+      <div class="three">
+        <div><h3>Web app</h3><p>Add it to your Home Screen. Tap a ring to see when that service resets.</p></div>
+        <div><h3>Home Screen widget</h3><p>A medium widget through the free Scriptable app, using a key that can only read your usage.</p></div>
+        <div><h3>Optional notifications</h3><p>Running out early, falling behind, or a sign-in that needs attention. A weekly summary is there if you turn it on.</p></div>
+      </div>
+    </section>
+
+    <section class="block split" id="self-host">
+      <div>
+        <h2>Run your own copy</h2>
+        <p>Setup takes about ten minutes. You need an iPhone, a Claude Pro or Max plan or a ChatGPT plan with Codex, free Cloudflare and GitHub accounts, and Node.js 20 or later.</p>
+        <p class="fine">Notifications need iOS 16.4 or later. Scriptable and the GitHub CLI are optional.</p>
+        <p class="fine"><a href="https://github.com/aniketqxp/pacedex#set-it-up">Full instructions in the README</a></p>
+      </div>
+      <ol>
+        <li><b>Copy the template.</b> On GitHub choose <b>Use this template</b> and make your copy private. Don’t fork it: forks have scheduled workflows turned off.</li>
+        <li><b>Install and set up.</b>
+          <pre>git clone https://github.com/YOU/pacedex.git
+cd pacedex
+npm install
+npm run setup</pre></li>
+        <li><b>Open it on your iPhone.</b> Scan the QR code, then Share → Add to Home Screen. Treat that link like a password.</li>
+        <li><b>Sign in</b> to Claude, Codex or both in the app’s settings.</li>
+      </ol>
+    </section>
+
+    <section class="block split">
+      <div>
+        <h2>Before you sign in</h2>
+        <p>Pacedex holds real sign-ins, so here is what it does with them.</p>
+      </div>
+      <div>
+        <details>
+          <summary>Where do my sign-ins go?</summary>
+          <p>Tokens are encrypted in your own Worker’s storage. The Codex access token also passes through your own GitHub Actions run. There is no Pacedex server, analytics or telemetry.</p>
+        </details>
+        <details>
+          <summary>How does it read usage?</summary>
+          <p>From endpoints that Claude Code and the Codex CLI use themselves. They are undocumented and can change or stop working at any time.</p>
+        </details>
+        <details>
+          <summary>What can those sign-ins do?</summary>
+          <p>Claude’s sign-in scopes technically allow more than reading usage. The Pacedex code calls only the usage and profile endpoints. <a href="https://github.com/aniketqxp/pacedex#what-it-does-with-your-accounts">Read the details.</a></p>
+        </details>
+        <details>
+          <summary>How is it built?</summary>
+          <p>A Cloudflare Worker checks Claude every 10 minutes. A GitHub Actions relay fetches Codex every half hour. The app is a single HTML file with no build step.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p><a href="LICENSE">MIT licence</a> · <a href="NOTICE.md">Notices</a> · <a href="https://github.com/aniketqxp/pacedex">Source</a></p>
+    <p>Claude and Claude Code are trademarks of Anthropic. Codex and ChatGPT are trademarks of OpenAI. Pacedex is not affiliated with either.</p>
+  </footer>
+</div>
+
+<script>
+// Invented readings. Ring geometry and pacing thresholds follow docs/exhibit and src/notify.js.
+const H = 3600e3, D = 24 * H, WEEK = 7 * D;
+const PROVIDERS = [
+  { id: "claude", name: "Claude Code", stops: ["#A8482C", "#D97757", "#F2A27F"], line: "#8A4A34" },
+  { id: "codex", name: "Codex", stops: ["#3941FF", "#7A9DFF", "#B1A7FF"], line: "#5466B0" },
+];
+// used %, time left in week, used % of 5-hour window, time left in that window
+const SCENARIOS = [
+  { label: "Ahead and behind", claude: [80, 5 * D, 62, 2 * H], codex: [12, 2 * D, 18, 3.5 * H] },
+  { label: "On pace", claude: [50, 3.5 * D, 40, 3 * H], codex: [48, 3.5 * D, 31, 2.5 * H] },
+  { label: "Sign-in expired", claude: [62, 4 * D, null, 0, true], codex: [34, 3 * D, 22, 1 * H] },
+];
+
+function mix(stops, t) {
+  const pos = Math.min(0.9999, Math.max(0, t)) * (stops.length - 1), i = Math.floor(pos), f = pos - i;
+  const rgb = (s) => [1, 3, 5].map((k) => parseInt(s.slice(k, k + 2), 16));
+  const a = rgb(stops[i]), b = rgb(stops[i + 1]);
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(",")})`;
+}
+function polar(r, frac) {
+  const a = -Math.PI / 2 + frac * 2 * Math.PI;
+  return [(80 + r * Math.cos(a)).toFixed(2), (80 + r * Math.sin(a)).toFixed(2)];
+}
+const arc = (t0, t1, colour, width, extra = "") =>
+  `<path d="M${polar(70, t0)} A70 70 0 ${t1 - t0 > 0.5 ? 1 : 0} 1 ${polar(70, t1)}" fill="none" stroke="${colour}" stroke-width="${width}" ${extra}/>`;
+
+function ring(prov, used, now) {
+  const fill = used / 100, today = Math.floor(now * 7);
+  let out = "";
+  for (let d = 0; d < 7; d++) {
+    const a = d / 7 + 0.009, b = (d + 1) / 7 - 0.009;
+    if (d < today) out += arc(a, b, "#3a3a3c", 15);
+    else {
+      out += arc(a, b, prov.line, 15, 'stroke-opacity=".45"');
+      if (d === today && now > a) out += arc(a, Math.min(now, b), "#3a3a3c", 15);
+    }
+    if (fill > a) { const e = Math.min(b, fill); out += arc(a, e, mix(prov.stops, (a + e) / 2 / fill), 15); }
+  }
+  const mark = `x1="${polar(61, now)[0]}" y1="${polar(61, now)[1]}" x2="${polar(79, now)[0]}" y2="${polar(79, now)[1]}" stroke-linecap="round"`;
+  return `<svg viewBox="-4 -4 168 168" aria-hidden="true">${out}<line ${mark} stroke="#000" stroke-width="9"/><line ${mark} stroke="#f5f5f7" stroke-width="4"/></svg>`;
+}
+
+function fiveHour(prov, used, left) {
+  const now = 1 - left / (5 * H);
+  return `<div class="five"><svg viewBox="0 0 200 10" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="2" width="200" height="6" fill="#3a3a3c"/><rect y="2" width="${used * 2}" height="6" fill="${prov.stops[1]}"/>
+    <rect x="${(now * 197).toFixed(1)}" width="3" height="10" fill="#f5f5f7"/></svg>${used}% of 5-hour window</div>`;
+}
+
+function verdict(used, left, expired) {
+  if (expired) return "Sign in again to get new readings.";
+  const elapsed = WEEK - left, frac = elapsed / WEEK;
+  if (used >= 50 && used < 100 && elapsed >= 12 * H && elapsed * (100 - used) / used < left - D)
+    return "Running out early at this pace.";
+  if (frac >= 0.5 && used < 50 * frac && left >= 12 * H) return "Falling behind. Plenty left.";
+  return "Within an even pace.";
+}
+
+function show(index) {
+  const scenario = SCENARIOS[index];
+  document.querySelectorAll("#scenarios button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+  document.getElementById("meters").innerHTML = PROVIDERS.map((prov) => {
+    const [used, left, sUsed, sLeft, expired] = scenario[prov.id];
+    const days = Math.floor(left / D), hours = Math.round((left % D) / H);
+    return `<article class="meter">
+      <div class="ring">${ring(prov, used, 1 - left / WEEK)}<div class="centre">${expired ? "<span>Sign-in<br>expired</span>" : `<b>${used}<small>%</small></b>`}</div></div>
+      <h3>${prov.name}</h3>
+      <p>${verdict(used, left, expired)}<br>Resets in ${days}d${hours ? ` ${hours}h` : ""}</p>
+      ${sUsed == null ? "" : fiveHour(prov, sUsed, sLeft)}
+    </article>`;
+  }).join("");
+}
+
+SCENARIOS.forEach((s, i) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = s.label;
+  b.onclick = () => show(i);
+  document.getElementById("scenarios").appendChild(b);
+});
+show(0);
+</script>
+</body>
+</html>

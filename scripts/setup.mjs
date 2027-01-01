@@ -2,7 +2,9 @@
 // Safe to run again: keys already in .secrets.local are reused, never replaced,
 // so a re-run redeploys without signing your phone or widget out.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import QRCode from "qrcode";
 
 const FILE = ".secrets.local";
@@ -17,9 +19,18 @@ if (Number(process.versions.node.split(".")[0]) < 20) fail("Node 20 or newer is 
 
 // ---- 1. Cloudflare sign-in ----
 say("Checking your Cloudflare sign-in…");
-if (/not authenticated|not logged in/i.test(wrangler(["whoami"]).stdout + "")) {
+// Wrangler exits 0 when you're signed out, so that is read from what it says.
+// Any other failure stops here, before a key is made or anything is deployed.
+function signedIn() {
+  const r = wrangler(["whoami"]);
+  const text = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+  if (/not authenticated|not logged in/i.test(text)) return false;
+  if (r.status !== 0) fail(`Couldn't check your Cloudflare sign-in:\n${text || r.error?.message || "Wrangler gave no reason."}`);
+  return true;
+}
+if (!signedIn()) {
   say("A browser window will open to sign in to Cloudflare.");
-  if (wrangler(["login"], { stdio: "inherit" }).status !== 0) fail("Cloudflare sign-in didn't finish.");
+  if (wrangler(["login"], { stdio: "inherit" }).status !== 0 || !signedIn()) fail("Cloudflare sign-in didn't finish.");
 }
 
 // ---- 2. Keys: reuse what's saved, make what's missing ----
@@ -55,13 +66,33 @@ save();
 
 // ---- 3. Deploy, and learn the Worker's address ----
 say("\nDeploying the Worker (the first run also creates its storage)…");
-const output = await new Promise((resolve) => {
-  let out = "";
-  const p = spawn("npx", ["wrangler", "deploy"], { shell: WIN, stdio: ["inherit", "pipe", "inherit"] });
-  p.stdout.on("data", (b) => { process.stdout.write(b); out += b; });
-  p.on("close", (code) => (code === 0 ? resolve(out) : fail("Deploy failed; the message above says why.")));
+// Wrangler only asks its first-run questions (such as registering a workers.dev
+// subdomain) when stdout is your terminal, so its output is never captured here.
+// The address comes from the report Wrangler writes to WRANGLER_OUTPUT_FILE_PATH.
+const reportDir = mkdtempSync(join(tmpdir(), "pacedex-deploy-"));
+process.on("exit", () => rmSync(reportDir, { recursive: true, force: true }));
+const report = join(reportDir, "wrangler.ndjson");
+await new Promise((resolve) => {
+  const p = spawn("npx", ["wrangler", "deploy"], { shell: WIN, stdio: "inherit", env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: report } });
+  p.on("error", (e) => fail(`Couldn't start the deploy: ${e.message}`));
+  p.on("close", (code) => (code === 0 ? resolve() : fail("Deploy failed; the message above says why.")));
 });
-const url = output.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/i)?.[0] || saved.WORKER_URL;
+
+function deployEntry() {
+  if (!existsSync(report)) return null;
+  return readFileSync(report, "utf8").split("\n").reduce((found, line) => {
+    try {
+      const entry = JSON.parse(line);
+      return entry.type === "deploy" ? entry : found;
+    } catch {
+      return found;
+    }
+  }, null);
+}
+const deployed = deployEntry();
+// Declining one of Wrangler's questions can exit 0 with nothing deployed, and no targets.
+if (deployed && !Array.isArray(deployed.targets)) fail("Wrangler stopped before deploying. Run setup again when you're ready.");
+const url = deployed?.targets.find((t) => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(t)) || saved.WORKER_URL;
 if (!url) fail("Deployed, but couldn't find the workers.dev address in Wrangler's output. Add WORKER_URL=https://… to .secrets.local and run setup again.");
 save({ WORKER_URL: url });
 

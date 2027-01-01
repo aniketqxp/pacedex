@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacedex — Offline Pacing Exhibit</title>
+<style>
+  @font-face {
+    font-family: "Geist";
+    src: url("../../public/fonts/geist.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  :root {
+    --bg: #000000;
+    --surface: rgba(255, 255, 255, 0.045);
+    --line: rgba(255, 255, 255, 0.1);
+    --text: #f5f5f7;
+    --muted: #8a8a90;
+    --warn: #ff9f0a;
+    --ok: #32d74b;
+    --unused: #3a3a3c;
+    --claude-a: #a8482c;
+    --claude-b: #d97757;
+    --claude-c: #f2a27f;
+    --claude-line: #8a4a34;
+    --codex-a: #3941ff;
+    --codex-b: #7a9dff;
+    --codex-c: #b1a7ff;
+    --codex-line: #5466b0;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Geist", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 28px 20px 36px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 4px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .badge i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warn);
+    display: inline-block;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 18px 0;
+  }
+  .controls button {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .controls button:hover { color: var(--text); border-color: rgba(255,255,255,0.22); }
+  .controls button[aria-pressed="true"] {
+    background: var(--text);
+    color: #000;
+    border-color: var(--text);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 720px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 18px;
+  }
+  .meter-card {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    gap: 18px;
+    align-items: center;
+  }
+  @media (max-width: 480px) {
+    .meter-card { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  }
+  .ring-box {
+    position: relative;
+    width: 160px;
+    height: 160px;
+  }
+  .ring-box svg { width: 100%; height: 100%; overflow: visible; }
+  .ring-center {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .pct-num { font-size: 40px; font-weight: 600; line-height: 1; letter-spacing: -0.045em; }
+  .pct-num small { font-size: 16px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .status-lbl { font-size: 11px; color: var(--muted); font-weight: 500; }
+  .status-val { font-size: 15px; color: var(--warn); font-weight: 600; margin-top: 2px; }
+  .meta h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    margin-bottom: 10px;
+  }
+  .pill.ahead, .pill.broken { background: rgba(255, 159, 10, 0.16); color: var(--warn); }
+  .pill.behind { background: rgba(122, 157, 255, 0.18); color: #9ab5ff; }
+  .pill.ok { background: rgba(50, 215, 75, 0.14); color: var(--ok); }
+  .msg { margin: 0 0 10px; color: var(--text); font-size: 13px; }
+  .kv {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 3px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .kv b { color: var(--text); font-weight: 500; }
+  .bar-wrap { margin-top: 12px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .pillars {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 16px;
+  }
+  @media (max-width: 720px) {
+    .pillars { grid-template-columns: 1fr; }
+  }
+  .pillars h3 {
+    margin: 0 0 6px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+  }
+  .pillars p, .pillars li { margin: 0; font-size: 13px; color: #d1d1d6; }
+  .pillars ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
+  footer {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #d1d1d6; }
+  .hist-card { margin-top: 16px; }
+  .hist-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .hist-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+  .hist-title h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .hist-note { font-size: 12px; color: var(--muted); }
+  .hist-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--text); color: #000; }
+  .hist-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-summary b { color: var(--text); font-weight: 600; }
+  .hist-chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .hist-chart text { font: 500 11px "Geist", -apple-system, system-ui, sans-serif; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .hist-chart text.val, .hist-chart text.avg { fill: var(--text); font-weight: 600; }
+  .hist-chart [data-hbar] { cursor: pointer; outline: none; }
+  .hist-chart [data-hbar]:focus-visible { stroke: var(--text); stroke-width: 2; }
+  .controls button, .seg button { min-height: 32px; touch-action: manipulation; }
+  @media (max-width: 720px), (pointer: coarse) {
+    .controls button, .seg button { min-height: 44px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <p class="eyebrow">Offline Exhibit · Synthetic Data Only</p>
+      <h1>Pacedex</h1>
+    </div>
+    <span class="badge"><i></i>No backend · No forecast accuracy or adoption claims</span>
+  </header>
+
+  <nav class="controls" aria-label="Synthetic scenarios" id="scenarios"></nav>
+
+  <section class="grid" id="meters" aria-live="polite"></section>
+
+  <section class="card hist-card" aria-labelledby="histHeading">
+    <div class="hist-head">
+      <div class="hist-title">
+        <h2 id="histHeading">Rolling History</h2>
+        <span class="hist-note">Separate invented series, not tied to the scenarios · Real collection off by default (no KV / no endpoint)</span>
+      </div>
+      <div class="hist-toggles">
+        <div class="seg" role="group" aria-label="History service" id="histProv"></div>
+        <div class="seg" role="group" aria-label="History window" id="histRange"></div>
+      </div>
+    </div>
+    <div class="hist-summary" id="histSummary" aria-live="polite"></div>
+    <div class="hist-chart" id="histChart"></div>
+  </section>
+
+  <section class="pillars">
+    <article class="card">
+      <h3>What</h3>
+      <p>Two weekly allowance rings (Claude Code and Codex) with a 5-hour session bar beneath each, plus a Scriptable home-screen widget and pure-function Web Push rules.</p>
+    </article>
+    <article class="card">
+      <h3>How</h3>
+      <ul>
+        <li>7 day segments from each service's reset at 12 o'clock; solid = elapsed, hollow = remaining, white capsule = now.</li>
+        <li>Pacing alerts mirror <code>src/notify.js</code>: linear extrapolation only after 12h elapsed, bounded freshness windows, and same-week jitter deduplication.</li>
+        <li>Widget code centers the ring status text row by row.</li>
+      </ul>
+    </article>
+    <article class="card">
+      <h3>How Well</h3>
+      <ul>
+        <li><code>node --test</code> covers notification windows, RFC 8291 encryption, pacing edge guards, rolling-history rules, and widget layout against a mocked Scriptable runtime.</li>
+        <li>This exhibit runs entirely offline with deterministic synthetic clocks; it makes no claim about real-world forecast accuracy, endpoint stability, or user adoption.</li>
+      </ul>
+    </article>
+  </section>
+
+  <footer>
+    <span>Licence: MIT (<code>LICENSE</code>) · Geist font: SIL OFL 1.1 (<code>public/fonts/geist-OFL.txt</code>)</span>
+    <span>Provenance: Pacedex source · every usage value on this page is invented</span>
+  </footer>
+</div>
+
+<script>
+const H = 3600 * 1000, D = 24 * H, WEEK = 7 * D;
+// Deterministic synthetic clock: Thu Nov 5 2026 19:00 UTC.
+const NOW = Date.UTC(2026, 10, 5, 19);
+
+const PROVIDERS = [
+  { id: "claude", name: "Claude Code", staleMin: 60, stops: ["#A8482C", "#D97757", "#F2A27F"], line: "#8A4A34" },
+  { id: "codex", name: "Codex", staleMin: 120, stops: ["#3941FF", "#7A9DFF", "#B1A7FF"], line: "#5466B0" },
+];
+
+const SCENARIOS = [
+  {
+    id: "mixed",
+    label: "Ahead & Behind",
+    claude: { linked: true, fetched_at: NOW - 5 * 6e4, weekly: { used_percent: 80.4, resets_at: new Date(NOW + 5 * D).toISOString() }, session: { used_percent: 62, resets_at: new Date(NOW + 2 * H).toISOString() } },
+    codex:  { linked: true, fetched_at: NOW - 12 * 6e4, weekly: { used_percent: 12.6, resets_at: new Date(NOW + 2 * D).toISOString() }, session: { used_percent: 18, resets_at: new Date(NOW + 3.5 * H).toISOString() } },
+  },
+  {
+    id: "balanced",
+    label: "On Pace",
+    claude: { linked: true, fetched_at: NOW - 4 * 6e4, weekly: { used_percent: 50.2, resets_at: new Date(NOW + 3.5 * D).toISOString() }, session: { used_percent: 40, resets_at: new Date(NOW + 3 * H).toISOString() } },
+    codex:  { linked: true, fetched_at: NOW - 20 * 6e4, weekly: { used_percent: 48.0, resets_at: new Date(NOW + 3.5 * D).toISOString() }, session: { used_percent: 31, resets_at: new Date(NOW + 2.5 * H).toISOString() } },
+  },
+  {
+    id: "early",
+    label: "First 12h Guard",
+    claude: { linked: true, fetched_at: NOW - 2 * 6e4, weekly: { used_percent: 91.0, resets_at: new Date(NOW + WEEK - 6 * H).toISOString() }, session: { used_percent: 88, resets_at: new Date(NOW + 1.5 * H).toISOString() } },
+    codex:  { linked: true, fetched_at: NOW - 90 * 6e4, weekly: { used_percent: 56.0, resets_at: new Date(NOW + 4.5 * D).toISOString() }, session: { used_percent: 44, resets_at: new Date(NOW + 4 * H).toISOString() } },
+  },
+  {
+    id: "degraded",
+    label: "Stale & Expired",
+    claude: { linked: true, needs_relink: true, fetched_at: NOW - 30 * 6e4, weekly: { used_percent: 62.0, resets_at: new Date(NOW + 4 * D).toISOString() } },
+    codex:  { linked: true, fetched_at: NOW - 8 * H, weekly: { used_percent: 34.0, resets_at: new Date(NOW + 3 * D).toISOString() } },
+  },
+];
+
+function evalPace(service, p) {
+  if (!p?.linked) return { badge: "Not linked", cls: "ok", statusLabel: "Not", statusValue: "linked", msg: "Connect a synthetic window to evaluate.", elapsed: null };
+  if (p.needs_relink) return { badge: "Broken · relink", cls: "broken", statusLabel: "Sign-in", statusValue: "Expired", msg: "Sign-in expired. Open Pacedex to sign in again.", elapsed: null };
+  const age = p.fetched_at ? NOW - p.fetched_at : null;
+  if (age != null && age > 6 * H) {
+    const hrs = Math.floor(age / H);
+    return { badge: "Broken · stale", cls: "broken", statusLabel: "Updated", statusValue: `${hrs}h ago`, msg: `No updates for ${hrs} hours. The meter may be out of date.`, elapsed: null };
+  }
+  const staleMin = service === "claude" ? 60 : 120;
+  const reset = Date.parse(p.weekly?.resets_at);
+  const used = p.weekly?.used_percent;
+  if (age == null || age > staleMin * 6e4) return { badge: "Freshness guard", cls: "ok", msg: "Reading too old to judge pace (waiting for fresher sample).", elapsed: null };
+  const elapsed = NOW - (reset - WEEK);
+  const frac = elapsed / WEEK;
+  if (used >= 50 && used < 100 && elapsed >= 12 * H) {
+    const runOut = NOW + ((100 - used) / used) * elapsed;
+    if (runOut < reset - D) {
+      return { badge: "Ahead", cls: "ahead", msg: `${Math.floor(used)}% used, linear pace reaches 100% before reset.`, elapsed, runOut, reset };
+    }
+  }
+  if (frac >= 0.5 && used < 50 * frac && reset - NOW >= 12 * H) {
+    return { badge: "Behind", cls: "behind", msg: `${Math.floor(used)}% used, below half of even-pace share (${Math.round(frac * 50)}%).`, elapsed, reset };
+  }
+  const reason = elapsed < 12 * H ? "Suppressed by first-12h guard." : "Within normal even-pace band.";
+  return { badge: "Quiet", cls: "ok", msg: reason, elapsed, reset };
+}
+
+function colorAt(stops, t) {
+  const pos = Math.min(0.9999, Math.max(0, t)) * (stops.length - 1);
+  const i = Math.floor(pos), f = pos - i;
+  const a = [1, 3, 5].map((k) => parseInt(stops[i].slice(k, k + 2), 16));
+  const b = [1, 3, 5].map((k) => parseInt(stops[i + 1].slice(k, k + 2), 16));
+  return "#" + a.map((v, k) => Math.round(v + (b[k] - v) * f).toString(16).padStart(2, "0")).join("");
+}
+
+function polar(cx, cy, r, frac) {
+  const a = -Math.PI / 2 + frac * Math.PI * 2;
+  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+function arcPath(cx, cy, r, t0, t1) {
+  const [x0, y0] = polar(cx, cy, r, t0);
+  const [x1, y1] = polar(cx, cy, r, t1);
+  const large = t1 - t0 > 0.5 ? 1 : 0;
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+function ringSvg(prov, used, resetMs) {
+  const size = 160, c = 80, sw = 15, r = (size - sw) / 2 - 2;
+  const f = Math.min(100, Math.max(0, used ?? 0)) / 100;
+  const nowFrac = resetMs ? Math.min(1, Math.max(0, 1 - (resetMs - NOW) / WEEK)) : null;
+  const today = nowFrac == null ? -1 : Math.min(6, Math.floor(nowFrac * 7));
+  const parts = [];
+
+  for (let d = 0; d < 7; d++) {
+    const a = d / 7 + 0.009, b = (d + 1) / 7 - 0.009;
+    const isHollow = today >= 0 && d > today;
+    if (isHollow) {
+      parts.push(`<path d="${arcPath(c, c, r, a, b)}" fill="none" stroke="${prov.line}" stroke-opacity="0.45" stroke-width="${sw}" />`);
+    } else if (d === today && nowFrac < b) {
+      if (nowFrac > a) parts.push(`<path d="${arcPath(c, c, r, a, nowFrac)}" fill="none" stroke="var(--unused)" stroke-width="${sw}" />`);
+      parts.push(`<path d="${arcPath(c, c, r, Math.max(a, nowFrac), b)}" fill="none" stroke="${prov.line}" stroke-opacity="0.45" stroke-width="${sw}" />`);
+    } else {
+      parts.push(`<path d="${arcPath(c, c, r, a, b)}" fill="none" stroke="var(--unused)" stroke-width="${sw}" />`);
+    }
+    if (f > a) {
+      const e = Math.min(b, f);
+      const col = colorAt(prov.stops, ((a + e) / 2) / Math.max(0.01, f));
+      parts.push(`<path d="${arcPath(c, c, r, a, e)}" fill="none" stroke="${col}" stroke-width="${sw - (isHollow ? 2.4 : 0)}" />`);
+    }
+  }
+  if (nowFrac != null) {
+    const [x0, y0] = polar(c, c, r - sw / 2 - 2, nowFrac);
+    const [x1, y1] = polar(c, c, r + sw / 2 + 2, nowFrac);
+    parts.push(`<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}" stroke="#000" stroke-width="8" stroke-linecap="round" />`);
+    parts.push(`<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}" stroke="#f5f5f7" stroke-width="3.5" stroke-linecap="round" />`);
+  }
+  return `<svg viewBox="0 0 ${size} ${size}" aria-hidden="true">${parts.join("")}</svg>`;
+}
+
+function sessionBar(prov, s) {
+  if (!s) return "";
+  const pct = Math.floor(s.used_percent);
+  const reset = Date.parse(s.resets_at);
+  const nowFrac = Math.min(1, Math.max(0, 1 - (reset - NOW) / (5 * H)));
+  const fill = (pct / 100) * 200;
+  return `
+    <div class="bar-wrap">
+      <div class="bar-label"><span>5-hour window</span><span>${pct}% used</span></div>
+      <svg viewBox="0 0 200 10" width="100%" height="10" aria-hidden="true">
+        <rect x="0" y="2" width="200" height="6" rx="3" fill="var(--unused)" />
+        <rect x="0" y="2" width="${fill.toFixed(1)}" height="6" rx="3" fill="${prov.stops[1]}" />
+        <rect x="${(nowFrac * 198).toFixed(1)}" y="0" width="2.5" height="10" rx="1.25" fill="#f5f5f7" />
+      </svg>
+    </div>`;
+}
+
+function shortDur(ms) {
+  const h = Math.max(0, Math.floor(ms / H));
+  const d = Math.floor(h / 24);
+  return d ? `${d}d ${h % 24}h` : `${h}h`;
+}
+
+function render(id) {
+  const sc = SCENARIOS.find((s) => s.id === id) || SCENARIOS[0];
+  document.querySelectorAll("#scenarios button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.id === sc.id));
+  });
+  const html = PROVIDERS.map((prov) => {
+    const p = sc[prov.id];
+    const r = evalPace(prov.id, p);
+    const resetMs = p.weekly?.resets_at ? Date.parse(p.weekly.resets_at) : null;
+    const used = p.weekly ? Math.floor(p.weekly.used_percent) : null;
+    const center = r.statusLabel
+      ? `<span class="status-lbl">${r.statusLabel}</span><span class="status-val">${r.statusValue}</span>`
+      : `<span class="pct-num">${used}<small>%</small></span>`;
+    return `
+      <article class="card meter-card">
+        <div class="ring-box">
+          ${ringSvg(prov, used, resetMs)}
+          <div class="ring-center">${center}</div>
+        </div>
+        <div class="meta">
+          <h2>${prov.name}</h2>
+          <span class="pill ${r.cls}">${r.badge}</span>
+          <p class="msg">${r.msg}</p>
+          <div class="kv">
+            <span>Elapsed</span><b>${r.elapsed != null ? shortDur(r.elapsed) : "—"}</b>
+            <span>Resets in</span><b>${resetMs ? shortDur(resetMs - NOW) : "—"}</b>
+            <span>Sample age</span><b>${Math.round((NOW - p.fetched_at) / 6e4)}m</b>
+            <span>Linear cap</span><b>${r.runOut ? shortDur(r.runOut - NOW) : "n/a"}</b>
+          </div>
+          ${sessionBar(prov, p.session)}
+        </div>
+      </article>`;
+  }).join("");
+  document.getElementById("meters").innerHTML = html;
+}
+
+const nav = document.getElementById("scenarios");
+for (const sc of SCENARIOS) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.id = sc.id;
+  b.textContent = sc.label;
+  b.onclick = () => render(sc.id);
+  nav.appendChild(b);
+}
+render(SCENARIOS[0].id);
+
+// ---- synthetic rolling-history preview (mirrors src/history.js) ----
+const SYNTH_HISTORY = {
+  claude: [
+    // [dayOffsetFromNow, weeklyPct, resetOffsetDays]
+    [-25, 18, -20.5], [-23, 44, -20.5], [-22, 61, -20.5],
+    [-19, 12, -13.5], [-17, 37, -13.5], [-15, 58, -13.5],
+    [-12, 15, -6.5],  [-10, 46, -6.5],  [-8, 72, -6.5],
+    [-6, 11, 0.5],    [-5, 24, 0.5],    [-4, 38, 0.5],
+    [-3, 49, 0.5],    [-2, 57, 0.5],    [-1, 66, 0.5],
+    [0, 74, 0.5],
+  ],
+  codex: [
+    [-25, 9, -20.5],  [-22, 27, -20.5],
+    [-18, 14, -13.5], [-15, 39, -13.5],
+    [-11, 8, -6.5],   [-9, 21, -6.5],   [-8, 33, -6.5],
+    [-6, 6, 0.5],     [-5, 15, 0.5],    [-4, 29, 0.5],
+    [-3, 35, 0.5],    [-2, 42, 0.5],    [-1, 51, 0.5],
+    [0, 58, 0.5],
+  ],
+};
+
+let histProvId = "claude";
+let histViewId = "d";
+let histSel = null;
+let histCursor = null;
+
+function sameResetMin(a, b) {
+  return a == null || b == null ? a === b : Math.abs(a - b) <= 5;
+}
+
+function synthPoints(id) {
+  return (SYNTH_HISTORY[id] || []).map(([dayOff, w, resetOff]) => ({
+    t: NOW + dayOff * D,
+    w,
+    wr: Math.round((NOW + resetOff * D) / 6e4),
+  }));
+}
+
+function histSeries(pts, view) {
+  if (!pts.length) return [];
+  if (view === "d") {
+    const n = 7;
+    const starts = Array.from({ length: n }, (_, i) => {
+      const d = new Date(NOW);
+      d.setUTCHours(0, 0, 0, 0);
+      d.setUTCDate(d.getUTCDate() - (n - 1 - i));
+      return d.getTime();
+    });
+    const vals = starts.map(() => 0);
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const gain = sameResetMin(a.wr, b.wr) ? Math.max(0, b.w - a.w) : b.w;
+      let idx = starts.length - 1;
+      while (idx >= 0 && starts[idx] > b.t) idx--;
+      if (idx >= 0) vals[idx] += gain;
+    }
+    const from = pts[0].t;
+    return starts.map((a, i) => ({ a, v: a <= from ? null : Math.round(vals[i] * 10) / 10 }));
+  }
+  const weeks = [];
+  for (const p of pts) {
+    let wk = weeks.find((x) => sameResetMin(x.wr, p.wr));
+    if (!wk) weeks.push((wk = { wr: p.wr, peak: 0 }));
+    wk.peak = Math.max(wk.peak, p.w);
+  }
+  weeks.sort((a, b) => a.wr - b.wr);
+  const bars = [];
+  let prev = null;
+  for (const wk of weeks) {
+    const reset = wk.wr * 6e4;
+    if (prev != null) {
+      const missed = Math.round((reset - prev) / WEEK) - 1;
+      for (let k = 1; k <= missed; k++) bars.push({ a: prev + (k - 1) * WEEK, v: null });
+    }
+    bars.push({ a: reset - WEEK, v: wk.peak });
+    prev = reset;
+  }
+  while (bars.length < 8) bars.unshift({ a: bars[0].a - WEEK, v: null });
+  return bars;
+}
+
+function niceHistMax(v) {
+  return [4, 6, 8, 10, 12, 16, 20, 30, 40, 50, 60, 80, 100].find((s) => s >= v * 1.15) ?? 100;
+}
+
+function fmtShortDate(ms) {
+  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function renderHistory() {
+  const prov = PROVIDERS.find((p) => p.id === histProvId) || PROVIDERS[0];
+  const bars = histSeries(synthPoints(prov.id), histViewId);
+  const known = bars.filter((b) => b.v != null);
+  const mean = known.length ? known.reduce((s, b) => s + b.v, 0) / known.length : null;
+  const peak = Math.max(...known.map((b) => b.v), mean ?? 0, 1);
+  const max = niceHistMax(peak);
+
+  const chart = document.getElementById("histChart");
+  const W = Math.max(240, Math.round(chart.clientWidth));
+  const PW = W - 50, TOP = 20, CH = 140, B = TOP + CH;
+  const slot = PW / bars.length;
+  const bw = Math.min(44, slot * 0.56);
+  const y = (v) => B - (v / max) * CH;
+  const stacked = histViewId === "w" && slot < 46; // month over day on narrow screens
+  const HT = B + (stacked ? 36 : 22);
+  const focused = chart.contains(document.activeElement) ? document.activeElement.dataset.hbar : null;
+  const firstKnown = bars.findIndex((b) => b.v != null);
+  if (histSel != null) histCursor = histSel;
+  if (histCursor == null || bars[histCursor]?.v == null) histCursor = firstKnown;
+
+  let out = `<defs><linearGradient id="hg-${prov.id}" x1="0" y1="1" x2="0" y2="0">` +
+    `<stop offset="0" stop-color="${prov.stops[0]}"/><stop offset="1" stop-color="${prov.stops[1]}"/>` +
+    `</linearGradient></defs>`;
+
+  const ay = mean == null ? null : y(mean);
+  [max, max / 2, 0].forEach((v) => {
+    out += `<path d="M0 ${y(v)}H${PW}" stroke="rgba(255,255,255,${v ? ".1" : ".2"})" stroke-width="1"/>`;
+    if (ay == null || Math.abs(ay - y(v)) > 14) {
+      out += `<text x="${W}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
+    }
+  });
+  if (ay != null) {
+    out += `<path d="M0 ${ay}H${PW}" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="4 3" opacity=".85"/>`;
+    out += `<text class="avg" x="${W}" y="${ay + 4}" text-anchor="end">avg ${Math.floor(mean)}%</text>`;
+  }
+
+  bars.forEach((b, i) => {
+    const cx = slot * i + slot / 2;
+    if (b.v != null && b.v > 0) {
+      const h = B - y(b.v);
+      const r = Math.min(4, bw / 2, h);
+      const dim = histSel != null && histSel !== i ? ' opacity="0.35"' : "";
+      out += `<path d="M${cx - bw / 2} ${B}V${y(b.v) + r}Q${cx - bw / 2} ${y(b.v)} ${cx - bw / 2 + r} ${y(b.v)}H${cx + bw / 2 - r}Q${cx + bw / 2} ${y(b.v)} ${cx + bw / 2} ${y(b.v) + r}V${B}Z" fill="url(#hg-${prov.id})"${dim}/>`;
+    }
+    if (histSel === i && b.v != null) {
+      out += `<text class="val" x="${cx}" y="${y(b.v) - 6}" text-anchor="middle">${Math.round(b.v * 10) / 10}%</text>`;
+    }
+    const label = histViewId === "d"
+      ? new Date(b.a).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })
+      : fmtShortDate(b.a);
+    const lines = stacked ? label.split(" ") : [label];
+    lines.forEach((line, k) => {
+      out += `<text x="${cx}" y="${B + 16 + k * 14}" text-anchor="middle">${line}</text>`;
+    });
+    if (b.v != null) {
+      const what = histViewId === "d" ? `${fmtShortDate(b.a)}, daily gain` : `Week of ${fmtShortDate(b.a)}, weekly peak`;
+      out += `<rect data-hbar="${i}" x="${slot * i}" y="0" width="${slot}" height="${HT}" rx="6" fill="transparent" role="button" tabindex="${i === histCursor ? 0 : -1}" aria-pressed="${histSel === i}" aria-label="${what} ${Math.round(b.v * 10) / 10}%"/>`;
+    }
+  });
+
+  chart.innerHTML = `<svg viewBox="0 0 ${W} ${HT}" role="group" aria-label="${prov.name} synthetic rolling usage history. Arrow keys move between bars.">${out}</svg>`;
+  if (focused != null) chart.querySelector(`[data-hbar="${focused}"]`)?.focus({ preventScroll: true });
+  const picked = histSel != null ? bars[histSel] : null;
+  document.getElementById("histSummary").innerHTML = picked && picked.v != null
+    ? `<span>${prov.name} · ${fmtShortDate(picked.a)} (${histViewId === "d" ? "daily gain" : "weekly peak"})</span><b>${Math.round(picked.v * 10) / 10}%</b>`
+    : `<span>${prov.name} · ${fmtShortDate(bars[0].a)} – ${fmtShortDate(bars[bars.length - 1].a)} (${known.length}/${bars.length} recorded)</span><b>${mean == null ? "No data" : `Avg ${Math.floor(mean)}%`}</b>`;
+
+  document.querySelectorAll("#histProv button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === histProvId)));
+  document.querySelectorAll("#histRange button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === histViewId)));
+}
+
+for (const p of PROVIDERS) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.id = p.id;
+  b.textContent = p.name;
+  b.onclick = () => { histProvId = p.id; histSel = null; histCursor = null; renderHistory(); };
+  document.getElementById("histProv").appendChild(b);
+}
+for (const r of [{ id: "d", label: "Days (7)" }, { id: "w", label: "Weeks (8)" }]) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.id = r.id;
+  b.textContent = r.label;
+  b.onclick = () => { histViewId = r.id; histSel = null; histCursor = null; renderHistory(); };
+  document.getElementById("histRange").appendChild(b);
+}
+const histEl = document.getElementById("histChart");
+function selectBar(idx) {
+  histSel = histSel === idx ? null : idx;
+  histCursor = idx;
+  renderHistory();
+}
+histEl.addEventListener("click", (e) => {
+  const hit = e.target.closest("[data-hbar]");
+  if (hit) selectBar(Number(hit.dataset.hbar));
+});
+histEl.addEventListener("keydown", (e) => {
+  const hit = e.target.closest("[data-hbar]");
+  if (!hit) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    selectBar(Number(hit.dataset.hbar));
+  } else if (e.key === "Escape") {
+    histSel = null;
+    renderHistory();
+  } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+    e.preventDefault();
+    const all = [...histEl.querySelectorAll("[data-hbar]")];
+    const at = all.indexOf(hit);
+    const to = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1
+      : Math.min(all.length - 1, Math.max(0, at + (e.key === "ArrowLeft" ? -1 : 1)));
+    all.forEach((el, i) => el.setAttribute("tabindex", i === to ? "0" : "-1"));
+    histCursor = Number(all[to].dataset.hbar);
+    all[to].focus();
+  }
+});
+let histWidth = 0;
+new ResizeObserver(() => {
+  if (histEl.clientWidth !== histWidth) { histWidth = histEl.clientWidth; renderHistory(); }
+}).observe(histEl);
+renderHistory();
+</script>
+</body>
+</html>

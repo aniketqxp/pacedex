@@ -6,3 +6,9 @@ node_modules/
 test-results/
 playwright-report/
 .local-preview/
+
+# This computer only
+.claude/settings.local.json
+__pycache__/
+.env
+.verify-profile/
