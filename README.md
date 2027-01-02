@@ -2,7 +2,7 @@
 
 Pacedex shows how much of your weekly **Claude Code**, **Codex** and **Antigravity** allowance you've used, and how far through the week you are, on your iPhone's Home Screen. It's a web app, a Scriptable widget and optional notifications, all served by a small Cloudflare Worker that you deploy to your own account.
 
-**Live preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) shows a static product page with invented sample data (no account or setup required; see [`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md) for deployment status). To run the real app locally with invented readings, use `npm run dev` below; to use your own quotas, follow **Set it up** to deploy your own Worker.
+**Live preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) shows the static v2 product page with invented sample data (no account or setup required; current production alias serves `dpl_2NsdjzrqWXvaT9vN1y4y1QSLwUSa`, promoted after the earlier snapshot in [`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md)). To run the real app locally with invented readings, use `npm run dev` below; to use your own quotas, follow **Set it up** to deploy your own Worker.
 
 Nobody else runs it for you. Your provider sign-ins stay in their official clients on your computer. Small [collectors](collectors/README.md) there send quota readings, and nothing else about your account, to your Worker.
 
@@ -27,7 +27,7 @@ Each ring is one service's week, starting from that service's own reset at 12 o'
 
 ## Preview vs. self-hosting
 
-- **Hosted sample preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) is a static product page showing invented sample data. It does not connect to your accounts or run a Worker. Per [`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md), production still points to an earlier deployment; the updated v2 `site/` page was staged separately and is not recorded as promoted in this repo.
+- **Hosted sample preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) is a static product page showing invented sample data. It does not connect to your accounts or run a Worker. The verified production alias serves the v2 `site/` deployment `dpl_2NsdjzrqWXvaT9vN1y4y1QSLwUSa` ([`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md) is the earlier historical snapshot from before promotion, when it was staged and production pointed to `dpl_D4NuQX2MK4euyThrMPhTCWkLPpx3`).
 - **Local sample app:** run `npm install && npm run dev` to open the real app and Worker routes locally at `http://127.0.0.1:8791/#key=local-demo` with synthetic in-memory fixtures (Claude Code, Codex, and dual Antigravity model groups). No Cloudflare account or provider sign-in is used.
 - **Self-hosted Worker:** follow **Set it up** below to deploy your own copy with live collectors.
 

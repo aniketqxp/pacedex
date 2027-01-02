@@ -2,7 +2,7 @@
 // Safe to run again: keys already in .secrets.local are reused, never replaced,
 // so a re-run redeploys without signing your phone or widget out.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import QRCode from "qrcode";
@@ -34,9 +34,46 @@ if (!signedIn()) {
 }
 
 // ---- 2. Keys: reuse what's saved, make what's missing ----
-const saved = existsSync(FILE)
-  ? Object.fromEntries(readFileSync(FILE, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]))
-  : {};
+function readSaved() {
+  if (!existsSync(FILE)) return {};
+  const text = readFileSync(FILE, "utf8").replace(/^\uFEFF/, "");
+  return Object.fromEntries(
+    text
+      .split(/\r?\n/)
+      .filter((l) => /^[A-Z_]+=/.test(l))
+      .map((l) => {
+        const eq = l.indexOf("=");
+        return [l.slice(0, eq), l.slice(eq + 1).trim()];
+      })
+  );
+}
+function isValidVapidJwk(raw) {
+  try {
+    const jwk = JSON.parse(raw);
+    return Boolean(
+      jwk && typeof jwk === "object" && jwk.kty === "EC" && jwk.crv === "P-256" &&
+      typeof jwk.x === "string" && jwk.x && typeof jwk.y === "string" && jwk.y &&
+      typeof jwk.d === "string" && jwk.d
+    );
+  } catch {
+    return false;
+  }
+}
+function normalizeWorkerUrl(raw) {
+  if (!raw || /\s/.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || !u.hostname || u.pathname !== "/" || u.search || u.hash) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+const saved = readSaved();
+if (saved.VAPID_PRIVATE_JWK && !isValidVapidJwk(saved.VAPID_PRIVATE_JWK)) {
+  fail(`${FILE} has an invalid or truncated VAPID_PRIVATE_JWK. Remove that line to generate a new push key (and re-enable notifications), or delete ${FILE} to reset all keys.`);
+}
 const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
 const random = (n) => crypto.getRandomValues(new Uint8Array(n));
 const keys = {
@@ -46,21 +83,40 @@ const keys = {
   VAPID_PRIVATE_JWK: saved.VAPID_PRIVATE_JWK || (await vapidKey()),
 };
 
+function redact(text) {
+  let out = String(text ?? "");
+  const sensitive = Object.values(keys).filter(Boolean);
+  try {
+    const d = JSON.parse(keys.VAPID_PRIVATE_JWK).d;
+    if (d) sensitive.push(d);
+  } catch { /* already validated */ }
+  for (const val of sensitive) out = out.replaceAll(val, "[redacted]");
+  return out;
+}
+
 async function vapidKey() {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
   const { kty, crv, x, y, d } = await crypto.subtle.exportKey("jwk", pair.privateKey);
   return JSON.stringify({ kty, crv, x, y, d });
 }
 
-// Written before anything is deployed, so a failure later never loses a key.
+// Written atomically before anything is deployed, so an interrupted write or later failure never loses a key.
 function save(extra = {}) {
   const all = { ...saved, ...keys, ...extra };
-  writeFileSync(FILE, [
+  const content = [
     "# Pacedex keys. Never commit or share this file; it is in .gitignore.",
     "# Deleting it and running setup again makes new keys and signs every device out.",
     ...Object.entries(all).map(([k, v]) => `${k}=${v}`),
     "",
-  ].join("\n"));
+  ].join("\n");
+  const tmp = `${FILE}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    renameSync(tmp, FILE);
+  } catch (err) {
+    try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* best effort */ }
+    fail(`Couldn't save ${FILE}: ${err.message}`);
+  }
 }
 save();
 
@@ -92,7 +148,11 @@ function deployEntry() {
 const deployed = deployEntry();
 // Declining one of Wrangler's questions can exit 0 with nothing deployed, and no targets.
 if (deployed && !Array.isArray(deployed.targets)) fail("Wrangler stopped before deploying. Run setup again when you're ready.");
-const url = deployed?.targets.find((t) => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(t)) || saved.WORKER_URL;
+const reportedUrl = deployed?.targets.find((t) => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(t));
+if (!reportedUrl && saved.WORKER_URL && !normalizeWorkerUrl(saved.WORKER_URL)) {
+  fail(`${FILE} has an invalid WORKER_URL. Set WORKER_URL=https://… (no path or query) or remove that line, then run setup again.`);
+}
+const url = reportedUrl || normalizeWorkerUrl(saved.WORKER_URL);
 if (!url) fail("Deployed, but couldn't find the workers.dev address in Wrangler's output. Add WORKER_URL=https://… to .secrets.local and run setup again.");
 save({ WORKER_URL: url });
 
@@ -101,7 +161,10 @@ save({ WORKER_URL: url });
 say("\nSaving keys on the Worker…");
 const secrets = { ...keys, VAPID_SUBJECT: url };
 const bulk = wrangler(["secret", "bulk"], { input: JSON.stringify(secrets) });
-if (bulk.status !== 0) fail(`Couldn't save the secrets:\n${bulk.stderr || bulk.stdout}`);
+if (bulk.status !== 0) {
+  const detail = redact((bulk.stderr || bulk.stdout || bulk.error?.message || "Wrangler gave no reason.").trim());
+  fail(`Couldn't save the secrets:\n${detail}`);
+}
 
 // ---- Done ----
 const link = `${url}/#key=${keys.APP_KEY}`;
