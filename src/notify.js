@@ -3,7 +3,7 @@
 // the test button and the tests all run the same code.
 
 import { PROVIDERS } from "../public/providers.js";
-const H = 3600 * 1000, D = 24 * H, WEEK = 7 * D;
+const H = 3600 * 1000, D = 24 * H, WEEK = 7 * D, Q = 15 * 60000;
 
 export const NAMES = Object.fromEntries(PROVIDERS.filter((p) => p.supported).map((p) => [p.id, p.name]));
 export const SERVICES = Object.keys(NAMES);
@@ -40,11 +40,17 @@ export function safeZone(tz) {
 
 // Calendar fields of an instant in the user's zone. Words stay English
 // whatever the phone's language, so only the clock style follows the phone.
+const dtfCache = new Map();
 function local(ms, tz) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz, year: "numeric", month: "numeric", day: "numeric",
-    hour: "numeric", minute: "numeric", hourCycle: "h23", weekday: "short",
-  }).formatToParts(new Date(ms));
+  let dtf = dtfCache.get(tz);
+  if (!dtf) {
+    dtf = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", hourCycle: "h23", weekday: "short",
+    });
+    if (dtfCache.size < 32) dtfCache.set(tz, dtf);
+  }
+  const parts = dtf.formatToParts(new Date(ms));
   const f = Object.fromEntries(parts.map((p) => [p.type, p.value]));
   return {
     day: Date.UTC(+f.year, +f.month - 1, +f.day) / D, // whole days, for "today"/"tomorrow"
@@ -228,12 +234,19 @@ const sameWeek = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 12 * H;
 
 // The summary goes out in the last window that opens at least an hour before
 // this service's own reset: Friday evening for a Saturday 9 AM reset, the same
-// morning for a 2 PM one. Windows open on the hour, so stepping hourly finds them.
+// morning for a 2 PM one. Stepping every 15 minutes covers half-hour,
+// quarter-hour and DST-shifted zones; checking just before the cutoff also
+// catches a window opening right before it in any offset.
 export function lastWindowBefore(reset, now, tz) {
   const win = windowAt(now, tz);
   if (!win || reset <= now || reset - now > 2 * D) return false;
-  for (let t = Math.ceil((now + 1) / H) * H; t < reset - H; t += H) {
+  const cutoff = reset - H;
+  for (let t = Math.ceil((now + 1) / Q) * Q; t < cutoff; t += Q) {
     const w = windowAt(t, tz);
+    if (w && w !== win) return false;
+  }
+  if (cutoff - 1 > now) {
+    const w = windowAt(cutoff - 1, tz);
     if (w && w !== win) return false;
   }
   return true;
