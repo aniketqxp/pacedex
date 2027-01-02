@@ -20,8 +20,9 @@ export default {
     try {
       return await route(req, url.pathname, env);
     } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
       if (url.pathname === "/api/history" || url.pathname.startsWith("/api/history/")) return json({ error: "History unavailable" }, 500);
-      return json({ error: url.pathname === "/api/ingest" ? "Reading not stored" : String(e.message || e) }, 500);
+      return json({ error: url.pathname === "/api/ingest" ? "Reading not stored" : "Internal server error" }, 500);
     }
   },
 
@@ -30,15 +31,113 @@ export default {
   },
 };
 
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const ROUTE_METHODS = Object.assign(Object.create(null), {
+  "/api/ingest": ["POST"],
+  "/api/history/settings": ["GET", "POST"],
+  "/api/history": ["GET", "DELETE"],
+  "/api/history/export": ["GET"],
+  "/api/usage": ["GET"],
+  "/api/widget-key": ["GET"],
+  "/api/notify/status": ["POST"],
+  "/api/notify/subscribe": ["POST"],
+  "/api/notify/unsubscribe": ["POST"],
+  "/api/notify/prefs": ["POST"],
+  "/api/notify/test": ["POST"],
+  "/api/unlink": ["POST"],
+});
+
+const BODY_LIMITS = Object.assign(Object.create(null), {
+  "/api/ingest": MAX_BODY,
+  "/api/history/settings": 1024,
+  "/api/unlink": 1024,
+  "/api/notify/status": 4096,
+  "/api/notify/subscribe": 8192,
+  "/api/notify/unsubscribe": 4096,
+  "/api/notify/prefs": 2048,
+  "/api/notify/test": 4096,
+});
+
+const PREF_KEYS = ["ahead", "behind", "broken", "recap"];
+
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function checkAllowedKeys(obj, allowed, message = "Invalid payload") {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.includes(k)) throw new HttpError(400, message);
+  }
+}
+
+async function readJsonBody(req, maxBytes, invalidMessage = "Invalid JSON") {
+  const cl = req.headers.get("content-length");
+  if (cl !== null && /^\s*\d+\s*$/.test(cl) && Number(cl) > maxBytes) {
+    await req.body?.cancel().catch(() => {});
+    throw new HttpError(413, "Payload too large");
+  }
+  if (!req.body) throw new HttpError(400, invalidMessage);
+  const reader = req.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw new HttpError(400, invalidMessage);
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new HttpError(413, "Payload too large");
+      }
+      if (value.byteLength > 0) chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new HttpError(400, invalidMessage);
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, invalidMessage);
+  }
+  if (!isPlainObject(value)) throw new HttpError(400, invalidMessage);
+  return value;
+}
+
 async function route(req, path, env) {
-  if (req.method === "POST" && path === "/api/ingest") return ingest(req, env);
-  const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+  if (!Object.hasOwn(ROUTE_METHODS, path)) return json({ error: "not found" }, 404);
+  const allowed = ROUTE_METHODS[path];
+  if (!allowed.includes(req.method)) return json({ error: "method not allowed" }, 405, { Allow: allowed.join(", ") });
+
   switch (`${req.method} ${path}`) {
+    case "POST /api/ingest":
+      return ingest(req, env);
     case "GET /api/history/settings":
       return json(await getSettings(env.USAGE));
-    case "POST /api/history/settings":
+    case "POST /api/history/settings": {
+      const body = await readJsonBody(req, BODY_LIMITS[path], "Invalid history settings");
       if (!validSettings(body)) return json({ error: "Invalid history settings" }, 400);
       return json(await setSettings(env.USAGE, body));
+    }
     case "GET /api/history":
       return json(await readHistory(env.USAGE));
     case "GET /api/history/export":
@@ -50,21 +149,24 @@ async function route(req, path, env) {
     case "GET /api/widget-key":
       return json({ key: env.WIDGET_KEY || null });
     case "POST /api/notify/status":
-      return json(await notifyStatus(env, body));
+      return json(await notifyStatus(env, await readJsonBody(req, BODY_LIMITS[path])));
     case "POST /api/notify/subscribe":
-      return json(await notifySubscribe(env, body));
+      return json(await notifySubscribe(env, await readJsonBody(req, BODY_LIMITS[path])));
     case "POST /api/notify/unsubscribe":
-      return json(await notifyUnsubscribe(env, body));
+      return json(await notifyUnsubscribe(env, await readJsonBody(req, BODY_LIMITS[path])));
     case "POST /api/notify/prefs":
-      return json(await notifyPrefs(env, body));
+      return json(await notifyPrefs(env, await readJsonBody(req, BODY_LIMITS[path])));
     case "POST /api/notify/test":
-      return json(await notifyTest(env, body));
-    case "POST /api/unlink":
-      if (!PROVIDER_IDS.includes(body.provider)) return json({ error: "unknown provider" }, 400);
+      return json(await notifyTest(env, await readJsonBody(req, BODY_LIMITS[path])));
+    case "POST /api/unlink": {
+      const body = await readJsonBody(req, BODY_LIMITS[path]);
+      checkAllowedKeys(body, ["provider"]);
+      if (typeof body.provider !== "string" || !PROVIDER_IDS.includes(body.provider)) return json({ error: "unknown provider" }, 400);
       // Only the reading. Sign-ins left by earlier versions are the owner's to
       // remove (docs/MIGRATION.md); nothing here touches them.
       await env.USAGE.delete(`usage:${body.provider}`);
       return json({ ok: true });
+    }
   }
   return json({ error: "not found" }, 404);
 }
@@ -72,10 +174,7 @@ async function route(req, path, env) {
 // ---------- readings ----------
 
 async function ingest(req, env) {
-  const text = await req.text();
-  if (text.length > MAX_BODY) return json({ error: "Payload too large" }, 413);
-  let body;
-  try { body = JSON.parse(text); } catch { return json({ error: "Invalid payload" }, 400); }
+  const body = await readJsonBody(req, BODY_LIMITS["/api/ingest"], "Invalid payload");
   const { provider, record, error } = parsePush(body);
   if (error) return json({ error }, 400);
   const prev = await env.USAGE.get(`usage:${provider}`, "json");
@@ -124,18 +223,71 @@ const saveNotify = (env, cfg) => env.USAGE.put("notify:config", JSON.stringify(c
 function cleanPrefs(p = {}) {
   const bool = (v, d) => (typeof v === "boolean" ? v : d);
   const out = { services: {} };
-  for (const k of ["ahead", "behind", "broken", "recap"]) out[k] = bool(p?.[k], DEFAULT_PREFS[k]);
+  for (const k of PREF_KEYS) out[k] = bool(p?.[k], DEFAULT_PREFS[k]);
   for (const s of SERVICES) out.services[s] = bool(p?.services?.[s], DEFAULT_PREFS.services[s]);
   return out;
 }
 
+function validateNotifyPrefs(prefs) {
+  if (!isPlainObject(prefs)) throw new HttpError(400, "Invalid notification preferences");
+  const keys = Object.keys(prefs);
+  if (!keys.length) throw new HttpError(400, "Invalid notification preferences");
+  const patch = {};
+  let count = 0;
+  for (const k of keys) {
+    if (k === "services") {
+      if (!isPlainObject(prefs.services)) throw new HttpError(400, "Invalid notification preferences");
+      const serviceKeys = Object.keys(prefs.services);
+      if (!serviceKeys.length) throw new HttpError(400, "Invalid notification preferences");
+      const services = {};
+      for (const s of serviceKeys) {
+        if (!SERVICES.includes(s) || typeof prefs.services[s] !== "boolean") {
+          throw new HttpError(400, "Invalid notification preferences");
+        }
+        services[s] = prefs.services[s];
+        count++;
+      }
+      patch.services = services;
+    } else if (PREF_KEYS.includes(k)) {
+      if (typeof prefs[k] !== "boolean") throw new HttpError(400, "Invalid notification preferences");
+      patch[k] = prefs[k];
+      count++;
+    } else {
+      throw new HttpError(400, "Invalid notification preferences");
+    }
+  }
+  if (!count) throw new HttpError(400, "Invalid notification preferences");
+  return patch;
+}
+
 // The phone reports its zone and clock style each time it talks to us, so
 // travelling or switching to 24-hour time carries over.
-function cleanFmt(body, prev) {
+function validateFmt(body) {
+  const out = {};
+  if (Object.hasOwn(body, "tz") && body.tz !== undefined) {
+    if (typeof body.tz !== "string" || body.tz.length >= 64) throw new HttpError(400, "Invalid time zone");
+    out.tz = safeZone(body.tz);
+  }
+  if (Object.hasOwn(body, "hour12") && body.hour12 !== undefined) {
+    if (typeof body.hour12 !== "boolean") throw new HttpError(400, "Invalid clock format");
+    out.hour12 = body.hour12;
+  }
+  return out;
+}
+
+function applyFmt(patch, prev) {
   return {
-    tz: typeof body.tz === "string" && body.tz.length < 64 ? safeZone(body.tz) : prev.tz,
-    hour12: typeof body.hour12 === "boolean" ? body.hour12 : prev.hour12,
+    tz: Object.hasOwn(patch, "tz") ? patch.tz : prev.tz,
+    hour12: Object.hasOwn(patch, "hour12") ? patch.hour12 : prev.hour12,
   };
+}
+
+function readOptionalEndpoint(body) {
+  if (!Object.hasOwn(body, "endpoint") || body.endpoint === undefined) return null;
+  if (typeof body.endpoint !== "string" || !body.endpoint || body.endpoint.length > 2048) {
+    throw new HttpError(400, "Invalid endpoint");
+  }
+  return body.endpoint;
 }
 
 async function subId(endpoint) {
@@ -143,66 +295,95 @@ async function subId(endpoint) {
   return b64url(new Uint8Array(hash)).slice(0, 22);
 }
 
+function tryUnb64url(s) {
+  if (typeof s !== "string" || !/^[A-Za-z0-9_-]+$/.test(s)) return null;
+  try { return unb64url(s); } catch { return null; }
+}
+
 function cleanSub(s) {
+  if (!isPlainObject(s) || typeof s.endpoint !== "string" || s.endpoint.length > 2048) {
+    throw new HttpError(400, "Invalid subscription");
+  }
   let url;
-  try { url = new URL(s?.endpoint); } catch { throw new Error("Invalid subscription"); }
-  if (url.protocol !== "https:" || s.endpoint.length > 2048) throw new Error("Invalid subscription");
-  const p256dh = unb64url(String(s.keys?.p256dh || "")), auth = unb64url(String(s.keys?.auth || ""));
-  if (p256dh.length !== 65 || p256dh[0] !== 4 || auth.length !== 16) throw new Error("Invalid subscription keys");
+  try { url = new URL(s.endpoint); } catch { throw new HttpError(400, "Invalid subscription"); }
+  if (url.protocol !== "https:") throw new HttpError(400, "Invalid subscription");
+  if (!isPlainObject(s.keys)) throw new HttpError(400, "Invalid subscription keys");
+  const p256dh = tryUnb64url(s.keys.p256dh);
+  const auth = tryUnb64url(s.keys.auth);
+  if (!p256dh || !auth || p256dh.length !== 65 || p256dh[0] !== 4 || auth.length !== 16) {
+    throw new HttpError(400, "Invalid subscription keys");
+  }
   return { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } };
 }
 
-async function notifyStatus(env, { endpoint }) {
+async function notifyStatus(env, body) {
+  checkAllowedKeys(body, ["endpoint"]);
+  const endpoint = readOptionalEndpoint(body);
   const cfg = await loadNotify(env);
-  const subscribed = typeof endpoint === "string" && !!cfg.subs[await subId(endpoint)];
+  const subscribed = typeof endpoint === "string" && Object.hasOwn(cfg.subs, await subId(endpoint));
   return { publicKey: vapidOf(env)?.publicKey || null, prefs: cfg.prefs, subscribed };
 }
 
 async function notifySubscribe(env, body) {
-  if (!vapidOf(env)) throw new Error("Notifications aren't set up on the server yet");
+  checkAllowedKeys(body, ["subscription", "tz", "hour12"]);
   const sub = cleanSub(body.subscription);
+  const fmtPatch = validateFmt(body);
+  if (!vapidOf(env)) throw new HttpError(503, "Notifications aren't set up on the server yet");
   const cfg = await loadNotify(env);
   cfg.subs[await subId(sub.endpoint)] = { ...sub, added: Date.now() };
   // Old phones never unsubscribe; keep the newest few.
   const ids = Object.keys(cfg.subs).sort((a, b) => cfg.subs[b].added - cfg.subs[a].added);
   for (const id of ids.slice(MAX_SUBS)) delete cfg.subs[id];
-  cfg.fmt = cleanFmt(body, cfg.fmt);
+  cfg.fmt = applyFmt(fmtPatch, cfg.fmt);
   await saveNotify(env, cfg);
   return { prefs: cfg.prefs, subscribed: true };
 }
 
-async function notifyUnsubscribe(env, { endpoint }) {
+async function notifyUnsubscribe(env, body) {
+  checkAllowedKeys(body, ["endpoint"]);
+  const endpoint = readOptionalEndpoint(body);
   const cfg = await loadNotify(env);
-  if (typeof endpoint === "string") delete cfg.subs[await subId(endpoint)];
-  await saveNotify(env, cfg);
+  if (typeof endpoint === "string") {
+    const id = await subId(endpoint);
+    if (Object.hasOwn(cfg.subs, id)) {
+      delete cfg.subs[id];
+      await saveNotify(env, cfg);
+    }
+  }
   return { subscribed: false };
 }
 
 async function notifyPrefs(env, body) {
+  checkAllowedKeys(body, ["prefs", "tz", "hour12"], "Invalid notification preferences");
+  const patch = validateNotifyPrefs(body.prefs);
+  const fmtPatch = validateFmt(body);
   const cfg = await loadNotify(env);
-  cfg.prefs = cleanPrefs({ ...cfg.prefs, ...body.prefs, services: { ...cfg.prefs.services, ...body.prefs?.services } });
-  cfg.fmt = cleanFmt(body, cfg.fmt);
+  cfg.prefs = cleanPrefs({ ...cfg.prefs, ...patch, services: { ...cfg.prefs.services, ...patch.services } });
+  cfg.fmt = applyFmt(fmtPatch, cfg.fmt);
   await saveNotify(env, cfg);
   return { prefs: cfg.prefs };
 }
 
 // Sends to the phone that asked only, and touches none of the weekly counts.
 async function notifyTest(env, body) {
+  checkAllowedKeys(body, ["endpoint", "tz", "hour12"]);
+  const endpoint = readOptionalEndpoint(body);
+  const fmtPatch = validateFmt(body);
   const vapid = vapidOf(env);
-  if (!vapid) throw new Error("Notifications aren't set up on the server yet");
+  if (!vapid) throw new HttpError(503, "Notifications aren't set up on the server yet");
   const cfg = await loadNotify(env);
-  const id = typeof body.endpoint === "string" ? await subId(body.endpoint) : null;
-  if (!id || !cfg.subs[id]) throw new Error("This phone isn't subscribed. Turn notifications off and on again.");
-  cfg.fmt = cleanFmt(body, cfg.fmt);
+  const id = typeof endpoint === "string" ? await subId(endpoint) : null;
+  if (!id || !Object.hasOwn(cfg.subs, id)) throw new HttpError(400, "This phone isn't subscribed. Turn notifications off and on again.");
+  cfg.fmt = applyFmt(fmtPatch, cfg.fmt);
   // One per linked service, exactly as the real ones would arrive.
   for (const payload of testPayloads(await readSnapshot(env), Date.now(), cfg.fmt)) {
     const status = await sendPush(cfg.subs[id], payload, vapid, { ttl: 600 });
     if (status === 404 || status === 410) {
       delete cfg.subs[id];
       await saveNotify(env, cfg);
-      throw new Error("This phone's subscription has expired. Turn notifications off and on again.");
+      throw new HttpError(410, "This phone's subscription has expired. Turn notifications off and on again.");
     }
-    if (status < 200 || status > 299) throw new Error(`The push service refused it (HTTP ${status})`);
+    if (status < 200 || status > 299) throw new HttpError(502, `The push service refused it (HTTP ${status})`);
   }
   return { ok: true };
 }
@@ -263,6 +444,6 @@ function unb64url(s) {
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
 }
