@@ -9,7 +9,20 @@ const GROUP = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
 const exact = (o, keys) => o !== null && typeof o === "object" && !Array.isArray(o)
   && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-const isoMs = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) ? Date.parse(v) : NaN;
+const ISO_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
+const isoMs = (v) => {
+  if (typeof v !== "string") return NaN;
+  const m = ISO_UTC.exec(v);
+  if (!m) return NaN;
+  const year = +m[1], month = +m[2], day = +m[3], hour = +m[4], minute = +m[5], second = +m[6];
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return NaN;
+  const ms = Date.parse(v);
+  if (!Number.isFinite(ms)) return NaN;
+  const d = new Date(ms);
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
+    && d.getUTCHours() === hour && d.getUTCMinutes() === minute && d.getUTCSeconds() === second
+    ? ms : NaN;
+};
 
 // Returns { provider, record } or { error }. Unknown extra fields are refused
 // rather than dropped, so a collector that leaks something finds out at once.
