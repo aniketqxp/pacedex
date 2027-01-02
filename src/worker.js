@@ -4,7 +4,7 @@
 
 import { getSettings, setSettings, validSettings, readHistory, recordHistory, deleteHistory, pruneHistory } from "./history.js";
 import { MAX_BODY, PROVIDER_IDS, parsePush, present } from "./ingest.js";
-import { sendPush } from "./push.js";
+import { sendPush, b64url, unb64url } from "./push.js";
 import { DEFAULT_PREFS, SERVICES, decide, safeZone, testPayloads, windowAt } from "./notify.js";
 
 export default {
@@ -433,15 +433,6 @@ function authorized(req, want = "") {
   let diff = 0;
   for (let i = 0; i < want.length; i++) diff |= given.charCodeAt(i) ^ want.charCodeAt(i);
   return diff === 0;
-}
-
-function b64url(bytes) {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function unb64url(s) {
-  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-  return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
 function json(data, status = 200, headers = {}) {

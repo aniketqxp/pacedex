@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePush } from "../src/ingest.js";
+import { parsePush, GROUP_PATTERN, isValidPercent } from "../src/ingest.js";
 
 const makePayload = (observedAt, resetsAt = null) => ({
   v: 1,
@@ -65,5 +65,21 @@ test("parsePush accepts valid leap days and UTC fractional seconds", () => {
     assert.equal(res.provider, "codex");
     assert.equal(res.record.fetched_at, expectedMs);
     assert.equal(res.record.groups[0].weekly.resets_at, ts);
+  }
+});
+
+test("shared ingest validators enforce percentage and group id boundaries", () => {
+  for (const ok of [0, 0.1, 50, 99.9, 100]) {
+    assert.equal(isValidPercent(ok), true, `expected valid percent ${ok}`);
+  }
+  for (const bad of [-0.1, 100.1, NaN, Infinity, -Infinity, null, undefined, "50", true]) {
+    assert.equal(isValidPercent(bad), false, `expected invalid percent ${String(bad)}`);
+  }
+  const groupRe = new RegExp(`^${GROUP_PATTERN}$`);
+  for (const ok of ["a", "codex", "claude-3.5_sonnet", "a" + "b".repeat(39)]) {
+    assert.equal(groupRe.test(ok), true, `expected valid group ${ok}`);
+  }
+  for (const bad of ["", "-lead", ".lead", "_lead", "Upper", "has space", "a" + "b".repeat(40)]) {
+    assert.equal(groupRe.test(bad), false, `expected invalid group ${bad}`);
   }
 });
