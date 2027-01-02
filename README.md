@@ -2,10 +2,12 @@
 
 Pacedex shows how much of your weekly **Claude Code**, **Codex** and **Antigravity** allowance you've used, and how far through the week you are, on your iPhone's Home Screen. It's a web app, a Scriptable widget and optional notifications, all served by a small Cloudflare Worker that you deploy to your own account.
 
+**Live preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) shows a static product page with invented sample data (no account or setup required; see [`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md) for deployment status). To run the real app locally with invented readings, use `npm run dev` below; to use your own quotas, follow **Set it up** to deploy your own Worker.
+
 Nobody else runs it for you. Your provider sign-ins stay in their official clients on your computer. Small [collectors](collectors/README.md) there send quota readings, and nothing else about your account, to your Worker.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="Three rings from synthetic data: Claude Code, Codex and Antigravity" width="300">
+  <img src="docs/screenshots/mobile.png" alt="Three rings from synthetic data: Claude Code, Codex and Antigravity with two sample model groups" width="300">
 </p>
 
 > [!IMPORTANT]
@@ -21,6 +23,13 @@ Each ring is one service's week, starting from that service's own reset at 12 o'
 - **The bar under the ring** is the 5-hour window, drawn the same way in five hour-long segments.
 - **Tap a ring** to see when it resets.
 - **Nothing inside the ring but the number means everything is current.** If readings stop arriving, the meter says so in orange.
+- **Multiple model groups (Antigravity):** each model group is tracked separately. The ring shows the group with the highest weekly use, and the app lists all reported groups underneath (the sample screenshot shows `demo-alpha-models` and `demo-beta-models`).
+
+## Preview vs. self-hosting
+
+- **Hosted sample preview:** [pacedex.aniketshinde.dev](https://pacedex.aniketshinde.dev) is a static product page showing invented sample data. It does not connect to your accounts or run a Worker. Per [`docs/parity-v2/PUBLISH-EVIDENCE.md`](docs/parity-v2/PUBLISH-EVIDENCE.md), production still points to an earlier deployment; the updated v2 `site/` page was staged separately and is not recorded as promoted in this repo.
+- **Local sample app:** run `npm install && npm run dev` to open the real app and Worker routes locally at `http://127.0.0.1:8791/#key=local-demo` with synthetic in-memory fixtures (Claude Code, Codex, and dual Antigravity model groups). No Cloudflare account or provider sign-in is used.
+- **Self-hosted Worker:** follow **Set it up** below to deploy your own copy with live collectors.
 
 ## What you need
 
@@ -95,7 +104,7 @@ npm run setup
 
 The app and widget layouts follow the services you use. Usage history is opt-in, with retention, deletion and export. The widget key reads current usage only; an optional separate history key can read and export history.
 
-History collection starts **off**. When it is on, it covers Claude Code and Codex. Antigravity has its own **Include Antigravity** switch, also off until you choose it (including where history was already on), and records each model group as a separate series. In the actual app, open **History**, select retention and explicitly enable collection. Turning it off retains observations until expiry; **Delete all history** disables collection and clears recorded points. Export contains compact usage percentages and reset times, never provider sign-ins. Cloudflare KV's eventual consistency limits immediate cross-region deletion.
+History collection starts **off**. When it is on, it covers Claude Code and Codex. Antigravity has its own **Include Antigravity** switch, also off until you choose it (including where history was already on), and records each model group as a separate series. In the actual app, open **History**, select retention (`1`, `3`, `6`, `12` or `24` months) and explicitly enable collection. History stays out of browser storage and the widget cache. Turning it off retains observations until expiry; **Delete all history** disables collection and clears recorded points. Export contains compact usage percentages and reset times, never provider sign-ins. Cloudflare KV's eventual consistency limits immediate cross-region deletion.
 
 ```sh
 npm run dev      # real app/Worker with synthetic in-memory fixtures, loopback only
