@@ -32,6 +32,8 @@ const stdin = name === "secret bulk" ? readFileSync(0, "utf8") : "";
 const calls = readFileSync(process.env.FAKE_LOG, "utf8").split("\\n").filter(Boolean).map(JSON.parse);
 const replies = JSON.parse(process.env.FAKE_REPLIES)[name] || [[97, "", "unexpected command"]];
 let [code, out, err, entry] = replies[Math.min(calls.filter((c) => c.name === name).length, replies.length - 1)];
+// Optional echo mode simulates Wrangler printing the secrets payload on error.
+if (name === "secret bulk" && process.env.FAKE_ECHO_STDIN_ON_ERROR && code !== 0) err = "fake: bad payload " + stdin;
 // The test gives setup a file as its stdout, standing in for your terminal. Like
 // Wrangler with a pipe there, the fake can't ask to register a subdomain.
 const direct = fstatSync(1).isFile();
@@ -74,8 +76,8 @@ function sandbox(t) {
   return {
     secrets,
     read: () => readFileSync(secrets, "utf8"),
-    leftovers: () => readdirSync(dir).filter((f) => f.startsWith("pacedex-deploy-")),
-    run(replies = {}, { breakDeploy = false, newAccount = false } = {}) {
+    leftovers: () => readdirSync(dir).filter((f) => f.startsWith("pacedex-deploy-") || f.endsWith(".tmp")),
+    run(replies = {}, { breakDeploy = false, newAccount = false, echoSecretsOnError = false } = {}) {
       writeFileSync(log, "");
       const sys = process.env.SystemRoot;
       const screen = join(dir, "screen.txt");
@@ -94,6 +96,7 @@ function sandbox(t) {
           TMP: dir,
           TMPDIR: dir,
           ...(newAccount && { FAKE_NEW_ACCOUNT: "1" }),
+          ...(echoSecretsOnError && { FAKE_ECHO_STDIN_ON_ERROR: "1" }),
           FAKE_LOG: log,
           FAKE_REPLIES: JSON.stringify({ ...OK, ...replies }),
         },
@@ -214,4 +217,54 @@ test("a saved address covers a later deploy that reports none, but not a decline
   const quiet = box.run({ deploy: [[0, ""]] });
   assert.equal(quiet.code, 0, quiet.out);
   assertStopped(box.run({ deploy: [[0, "", "", {}]] }), /Wrangler stopped before deploying/);
+});
+
+test("secret bulk failure redacts echoed keys and private JWK fields", (t) => {
+  const box = sandbox(t);
+  const failed = box.run({ "secret bulk": [[1, "", ""]] }, { echoSecretsOnError: true });
+  assertStopped(failed, /Couldn't save the secrets[\s\S]*\[redacted\]/);
+  const saved = values(box.read());
+  for (const k of KEYS) assert.ok(!failed.out.includes(saved[k]), `${k} was leaked`);
+  assert.ok(!failed.out.includes(JSON.parse(saved.VAPID_PRIVATE_JWK).d), "VAPID private exponent d was leaked");
+  assert.deepEqual(box.leftovers(), []);
+});
+
+test("secret bulk failure with empty output reports a plain error", (t) => {
+  const box = sandbox(t);
+  const failed = box.run({ "secret bulk": [[1, "", ""]] });
+  assertStopped(failed, /Couldn't save the secrets[\s\S]*Wrangler gave no reason/);
+  assert.deepEqual(box.leftovers(), []);
+});
+
+test("truncated or invalid VAPID_PRIVATE_JWK in .secrets.local stops before deploy without leaking", (t) => {
+  const box = sandbox(t);
+  const broken = '{"kty":"EC","crv":"P-256","d":"fake-private-fragment';
+  writeFileSync(box.secrets, `APP_KEY=existing-app-key\nVAPID_PRIVATE_JWK=${broken}\n`);
+  const r = box.run();
+  assertStopped(r, /invalid or truncated VAPID_PRIVATE_JWK/);
+  assert.ok(!r.out.includes("fake-private-fragment"), "corrupt JWK fragment was printed");
+  assert.deepEqual(r.names, ["whoami"]);
+  assert.equal(values(box.read()).APP_KEY, "existing-app-key");
+  assert.equal(values(box.read()).VAPID_PRIVATE_JWK, broken);
+});
+
+test("UTF-8 BOM and whitespace-only values in .secrets.local are handled safely", (t) => {
+  const box = sandbox(t);
+  writeFileSync(box.secrets, "\uFEFFAPP_KEY=keep-me-after-bom\r\nWIDGET_KEY=   \r\n");
+  const r = box.run();
+  assert.equal(r.code, 0, r.out);
+  const saved = values(box.read());
+  assert.equal(saved.APP_KEY, "keep-me-after-bom");
+  assert.ok(saved.WIDGET_KEY && saved.WIDGET_KEY.trim().length > 0);
+  assert.deepEqual(box.leftovers(), []);
+});
+
+test("malformed saved WORKER_URL is rejected when deploy reports no address", (t) => {
+  const box = sandbox(t);
+  writeFileSync(box.secrets, "APP_KEY=keep-me\nWORKER_URL=http://insecure.example.test\n");
+  const failed = box.run({ deploy: [[0, ""]] });
+  assertStopped(failed, /invalid WORKER_URL/);
+  assert.deepEqual(failed.names, ["whoami", "deploy"]);
+  assert.equal(values(box.read()).APP_KEY, "keep-me");
+  assert.deepEqual(box.leftovers(), []);
 });
