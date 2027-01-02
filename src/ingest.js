@@ -5,7 +5,9 @@ export const PROVIDER_IDS = Object.freeze(Object.values(SOURCES));
 export const MAX_BODY = 4096;
 const MAX_AGE_MS = 864e5, SKEW_MS = 60000;
 const WINDOWS = { five_hour: "session", weekly: "weekly" };
-const GROUP = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+export const GROUP_PATTERN = "[a-z0-9][a-z0-9._-]{0,39}";
+const GROUP = new RegExp(`^${GROUP_PATTERN}$`);
+export const isValidPercent = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100;
 
 const exact = (o, keys) => o !== null && typeof o === "object" && !Array.isArray(o)
   && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
@@ -35,7 +37,7 @@ export function parsePush(body, now = Date.now()) {
   const groups = new Map();
   for (const w of body.windows) {
     if (!exact(w, ["group", "window", "usedPercent", "resetsAt"]) || typeof w.group !== "string" || !GROUP.test(w.group) || !Object.hasOwn(WINDOWS, w.window)) return { error: "Invalid window" };
-    if (w.usedPercent !== null && !(typeof w.usedPercent === "number" && w.usedPercent >= 0 && w.usedPercent <= 100)) return { error: "Invalid percentage" };
+    if (w.usedPercent !== null && !isValidPercent(w.usedPercent)) return { error: "Invalid percentage" };
     if (w.resetsAt !== null && !Number.isFinite(isoMs(w.resetsAt))) return { error: "Invalid reset time" };
     const group = groups.get(w.group) || { id: w.group };
     const slot = WINDOWS[w.window];
